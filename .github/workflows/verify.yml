@@ -1,0 +1,29 @@
+name: Verify
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+      - if: always()
+        run: npm test
+      - if: always()
+        run: npm run build
+      - if: always()
+        run: npx --no-install wrangler deploy --dry-run --outdir .wrangler/smoke
+      - run: node scripts/smoke.mjs
+      - run: npx --no-install wrangler d1 migrations apply xauth-example --local
+      - run: npx --no-install wrangler deploy --dry-run --config examples/app-a/wrangler.toml
+      - run: npx --no-install wrangler deploy --dry-run --config examples/app-b/wrangler.toml
+      - run: npx --no-install wrangler d1 migrations apply xauth-example-snapshots --config ops/wrangler.jsonc --local
+      - run: npx --no-install wrangler deploy --dry-run --config ops/wrangler.jsonc

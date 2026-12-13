@@ -1,0 +1,13 @@
+{
+  "name": "@x-auth/demo-app-a",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy --config wrangler.local.toml",
+    "dev": "wrangler dev"
+  },
+  "dependencies": {
+    "@x-auth/client": "0.1.0"
+  },
+  "license": "Apache-2.0"
+}

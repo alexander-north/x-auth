@@ -1,0 +1,305 @@
+export interface PageOptions {
+  supportEmail?: string;
+  consent?: {
+    proof: string;
+    email: string;
+    clientId: string;
+    applicationName?: string;
+    destination: string;
+    scopes: string[];
+  };
+  accessStatus?: "pending" | "denied";
+}
+
+const star = '<span class="star" aria-hidden="true"></span>';
+const arrow = '<span aria-hidden="true">→</span>';
+const scopeDescriptions: Record<string, string> = {
+  openid: "Confirm your identity",
+  profile: "Read your basic profile",
+  email: "Read your email address",
+};
+
+function escapeHtml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function status(id = "status"): string {
+  return `<p class="status" id="${id}" role="status" aria-live="polite"></p>`;
+}
+
+function consentPage(consent: PageOptions["consent"]): string {
+  if (!consent) {
+    return `<h1>We couldn’t verify this request</h1>
+      <p class="intro">Return to the app and start the sign-in process again.</p>
+      <a class="button secondary" href="/">Back to XAuth ${arrow}</a>`;
+  }
+
+  const scopes = consent.scopes.map((scope) => {
+    const description = Object.hasOwn(scopeDescriptions, scope) ? scopeDescriptions[scope] : scope;
+    return `<li>${escapeHtml(description)}</li>`;
+  }).join("");
+  const application = consent.applicationName
+    ? `<dt>App name</dt><dd>${escapeHtml(consent.applicationName)}</dd>`
+    : "";
+
+  return `<h1>Approve app access</h1>
+    <p class="intro">Review the app and the information it wants to access.</p>
+    <dl class="details"><dt>Signed in as</dt><dd>${escapeHtml(consent.email)}</dd>${application}
+      <dt>App ID</dt><dd>${escapeHtml(consent.clientId)}</dd>
+      <dt>You’ll return to</dt><dd>${escapeHtml(consent.destination)}</dd>
+    </dl>
+    ${scopes ? `<h2>Permissions</h2><ul class="permission-list">${scopes}</ul>` : ""}
+    <div class="actions">
+      <button class="button primary" type="button" id="approve" data-proof="${escapeHtml(consent.proof)}" disabled>Allow access ${arrow}</button>
+      <button class="button secondary" type="button" id="deny" disabled>Deny</button>
+    </div>
+    ${status()}`;
+}
+
+export const accessCopy = {
+  pending: ["Your access is pending", "Ask your administrator to approve your access, then sign in again."],
+  denied: ["Access denied", "Ask your administrator to review your access if you expected to be able to sign in."],
+  unavailable: ["Access unavailable", "Ask your administrator to check the access for your Google account."],
+};
+
+function accessPage(accessStatus: PageOptions["accessStatus"]): string {
+  const [title, description] = accessCopy[accessStatus ?? "unavailable"];
+  return `<h1 id="access-title">${title}</h1>
+    <p class="intro" id="access-description">${description}</p>
+    <a class="button secondary" href="/login">Back to sign in ${arrow}</a>`;
+}
+
+const pages = {
+  "/": {
+    title: "XAuth",
+    body: `<h1>XAuth</h1>
+      <p class="intro">Sign in with Google or a registered passkey to use connected XAuth apps. Review what each app can access and manage your sign-in sessions here.</p>
+      <div class="actions">
+        <a class="button primary" href="/login">Sign in ${arrow}</a>
+        <a class="button secondary" href="/account">Manage account</a>
+      </div>`,
+  },
+  "/login": {
+    title: "Sign in",
+    body: `<h1>Sign in</h1>
+      <p class="intro">Choose the Google account you want to use. This sets the identity for new XAuth sign-ins in this browser.</p>
+      <button class="button primary" type="button" id="google-sign-in" disabled>Continue with Google ${arrow}</button>
+      <button class="button secondary" id="use-key" hidden>Use a passkey</button>
+      ${status()}`,
+  },
+  "/account": {
+    title: "Your account",
+    body: `<h1>Your account</h1>
+      <p class="intro">Manage your XAuth sessions here. Signing out leaves Google and connected apps signed in. Sign out of each app separately.</p>
+      <div id="account-content" hidden>
+        <section class="account-section" aria-labelledby="profile-heading">
+          <h2 id="profile-heading">Profile</h2>
+          <dl class="details">
+            <dt>Name</dt><dd id="profile-name"></dd>
+            <dt>Email</dt><dd id="profile-email"></dd>
+          </dl>
+        </section>
+        <section class="account-section" aria-labelledby="sessions-heading">
+          <h2 id="sessions-heading">Active sessions</h2>
+          <ul class="session-list" id="sessions" aria-label="Active sessions"></ul>
+          ${status("sessions-status")}
+          <button type="button" class="button secondary" id="revoke-others" disabled>Sign out of other sessions</button>
+        </section>
+        <section class="account-section">
+          <a href="/admin" id="operator-link" hidden>Open operator dashboard</a>
+          <h2>Passkeys</h2>
+          <p>Use your device lock to sign in. You can always use Google with this account.</p>
+          <ul id="keys" class="session-list"></ul>
+          <button class="button secondary" id="add-key" disabled>Add a passkey</button>
+          <p id="fresh" hidden><a href="/login">Sign in again</a> to change security settings within five minutes.</p>
+          <details id="erase" hidden>
+            <summary>Delete account</summary>
+            <p>This permanently removes your XAuth identity, passkeys, consents and private access. Signing in again creates a new identity. Google and connected app data and sessions remain separate. If enabled, scheduled backups can retain recovery records for up to 12 months.</p>
+            <form id="erase-form">
+              <label>Enter your account email <input name="email" required type="email" autocomplete="off"></label>
+              <label>Type DELETE <input name="confirm" pattern="DELETE" required autocomplete="off"></label>
+              <button class="button secondary">Permanently delete my account</button>
+            </form>
+          </details>
+          <p hidden id="protected">Operators and app owners must transfer responsibility before deleting an account.</p>
+          ${status("key-status")}
+        </section>
+        <button type="button" class="button secondary" id="sign-out" disabled>Sign out here ${arrow}</button>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite">Loading your account…</p>
+      <a href="/login" id="account-login" hidden>Go to sign in</a>`,
+  },
+  "/privacy": {
+    title: "Privacy",
+    body: `<h1>Privacy</h1>
+      <div class="prose">
+        <h2>Signing in with Google</h2>
+        <p>XAuth receives your Google account identifier, email address, verification status, name and profile picture when available. We store these details in Cloudflare D1 to recognize your account and show you which identity is signed in. We discard Google sign-in tokens after use.</p>
+        <p>We use cookies for sign-in and session management. Session records may include your IP address and browser information. You can review active sessions in <a href="/account">account settings</a>.</p>
+        <h2>What connected apps receive</h2>
+        <p>When you approve access, the app receives an XAuth account identifier. Depending on the permissions you approve, it may also receive your email address and verification status, name and profile picture. The same account identifier can be used across connected apps. We store permissions and access grants so you can sign in again.</p>
+        <p>For apps requiring approval, we record your account identifier and email address for administrator review. An administrator may use a verified Google account link to connect an existing app account. Each app manages its own sessions and data.</p>
+        <h2>Security and retention</h2>
+        <p>Optional passkeys store a public key and device metadata here. Your biometric data stays on your device. When scheduled cleanup is enabled, we keep security events such as sign-ins, app exchanges and access changes for 30 days, and pending access requests for 90 days. The maintenance Worker checks every 15 minutes for expired tokens and sessions. If backups are enabled, encrypted monthly copies of identity links and app access records are retained for up to 12 months.</p>
+        <h2>Managing your information</h2>
+        <p>You can delete your account in <a href="/account">account settings</a>. Operators and application owners must transfer responsibility first. Deletion clears live identity links, passkeys, grants and consents. Existing app sessions can continue until they expire or you sign out there.</p>
+        <p>Signing out ends a session. Your account, consent records and app data remain stored. To ask about access, correction or deletion of your XAuth account information, contact your administrator. Contact the connected app for data it holds separately.</p>
+      </div>`,
+  },
+  "/terms": {
+    title: "Terms",
+    body: `<h1>Terms</h1>
+      <div class="prose">
+        <p>Use an account you’re authorized to access. Review a connected app’s request before granting access to your account information.</p>
+        <p>Connected apps may have their own terms. Questions about account access can be directed to your administrator.</p>
+      </div>`,
+  },
+};
+
+export function renderPage(path: string, options: PageOptions = {}): string {
+  const page = path === "/consent"
+    ? { title: "App consent", body: consentPage(options.consent) }
+    : path === "/access"
+      ? { title: "Account access", body: accessPage(options.accessStatus) }
+      : Object.hasOwn(pages, path) ? pages[path as keyof typeof pages] : {
+        title: "Page not found",
+        body: `<h1>Page not found</h1><a class="button secondary" href="/">Back to XAuth ${arrow}</a>`,
+      };
+  const email = options.supportEmail;
+  const body = path === "/privacy" && email && /^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
+    ? page.body.replace("contact your administrator", `contact <a href="mailto:${email}">${email}</a>`)
+    : page.body;
+  const title = path === "/" ? page.title : `${page.title} · XAuth`;
+  const script = ["/login", "/consent", "/account", "/access"].includes(path)
+    ? '<script type="module" src="/ui.js"></script>'
+    : "";
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6fa">
+  <title>${title}</title>
+  <style>${styles}</style>
+  ${script}
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="/">${star}<span>XAuth</span></a>
+    ${path === "/account" ? "" : '<a class="account-link" href="/account">My account</a>'}
+  </header>
+  <main class="wrap" id="main" tabindex="-1">
+    <div class="panel">
+      <div class="panel-content">${body}</div>
+      <div class="panel-art" aria-hidden="true">
+        <div class="orbit orbit-outer"></div>
+        <div class="orbit orbit-inner"></div>
+        <span class="axis axis-x"></span><span class="axis axis-y"></span>
+        <span class="signal"></span><span class="point point-one"></span><span class="point point-two"></span>
+      </div>
+    </div>
+    ${script ? '<noscript>Enable JavaScript to use the account controls.</noscript>' : ""}
+  </main>
+  <footer class="site-footer wrap">
+    <nav aria-label="Footer">
+      <a href="/privacy"${path === "/privacy" ? ' aria-current="page"' : ""}>Privacy</a>
+      <a href="/terms"${path === "/terms" ? ' aria-current="page"' : ""}>Terms</a>
+      <a href="/admin">Admin</a>
+    </nav>
+  </footer>
+</body>
+</html>`;
+}
+
+const styles = `
+  :root {
+    color-scheme: light;
+    font-family: system-ui, sans-serif;
+    background: #f4f6fa;
+    color: #16253d;
+    --muted: #4f5e73;
+    --blue: #244aac;
+    --border: #d9e0ea;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+  [hidden] { display: none !important; }
+  .wrap { width: min(100% - 3rem, 72rem); margin-inline: auto; }
+  .site-header, .site-footer { display: flex; align-items: center; justify-content: space-between; }
+  .site-header { min-height: 5.5rem; border-bottom: 1px solid var(--border); }
+  a { color: var(--blue); text-underline-offset: .23em; }
+  a:hover { color: #102d7c; }
+  :focus-visible { outline: 3px solid #416ee1; outline-offset: 4px; }
+  .skip { position: absolute; inset: .5rem auto auto .5rem; transform: translateY(-200%); background: white; padding: .6rem; z-index: 1; }
+  .skip:focus { transform: none; }
+  .brand { display: inline-flex; align-items: center; gap: .75rem; color: inherit; font-weight: 730; text-decoration: none; }
+  .brand-sub, .account-link { color: var(--muted); }
+  .account-link { font-size: .9rem; font-weight: 650; }
+  .star { display: inline-block; width: 1.7rem; aspect-ratio: 1; background: var(--blue); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+  main { flex: auto; padding-block: clamp(2rem, 9vh, 7.5rem); }
+  .panel { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); border: 1px solid var(--border); border-radius: 1.5rem; overflow: hidden; background: white; box-shadow: 0 18px 48px #142f5310; }
+  .panel-content { min-width: 0; padding: clamp(2rem, 6vw, 5rem); }
+  h1 { margin: 0 0 1rem; font-size: clamp(2.15rem, 5.7vw, 4.75rem); letter-spacing: -.075em; line-height: 1.02; font-weight: 720; overflow-wrap: anywhere; }
+  h2 { margin: 0 0 .65rem; font-size: 1.05rem; line-height: 1.4; }
+  .intro, .prose { color: var(--muted); line-height: 1.62; }
+  .intro { font-size: 1.08rem; max-width: 31ch; margin: 0 0 2rem; }
+  .prose p { margin: 0 0 1rem; overflow-wrap: anywhere; }
+  .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+  .button { display: inline-flex; min-height: 2.9rem; max-width: 100%; align-items: center; justify-content: center; gap: .75rem; padding: .65rem 1rem; border: 1px solid transparent; border-radius: .65rem; text-decoration: none; font: inherit; font-size: .88rem; font-weight: 700; line-height: 1.35; cursor: pointer; }
+  .primary { color: white; background: var(--blue); }
+  .primary:hover:not(:disabled) { background: #193884; color: white; }
+  .secondary { color: #284573; border-color: #b9c8dd; background: white; }
+  .secondary:hover:not(:disabled) { background: #f1f5fc; color: #162e55; }
+  [hidden] { display:none !important }
+  #erase { margin-top:1.2rem; color:#882e36 }
+  #erase input { display:block; font:inherit; width:100%; padding:.5rem; margin:.4rem 0 1rem }
+  .button:disabled { opacity: .6; cursor: default; }
+  .status { font-size: .9rem; line-height: 1.5; color: var(--muted); }
+  .status:empty { margin: 0; }
+  .status[data-error] { color: #a12835; }
+  .details { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, 1.5fr); gap: .5rem 1rem; margin: 0 0 1.25rem; font-size: .9rem; }
+  .details dt { color: var(--muted); }
+  .details dd { margin: 0; overflow-wrap: anywhere; }
+  .permission-list { margin: 0 0 1.3rem; padding-inline-start: 1.25rem; }
+  .permission-list li { padding-block: .2rem; overflow-wrap: anywhere; }
+  .account-section { border-block-start: 1px solid var(--border); padding-block: 1.25rem; }
+  .account-section .details { margin-bottom: 0; }
+  .session-list { list-style: none; padding: 0; margin: 0 0 .75rem; }
+  .session-list li { padding: .5rem 0; display: grid; gap: .2rem; }
+  .session-list li + li { border-top: 1px solid var(--border); }
+  .session-list small { color: var(--muted); }
+  .panel-art { display: grid; place-items: center; position: relative; overflow: hidden; min-height: 17rem; background: radial-gradient(ellipse at 48% 50%, #29477d, #172a4d 72%); color: #a9bff1; }
+  .orbit, .axis, .point, .signal { position: absolute; }
+  .orbit { border: 1px solid #aec7ff55; width: 78%; max-width: 26rem; aspect-ratio: 1; border-radius: 50%; }
+  .orbit-inner { width: 55%; max-width: 18.3rem; border-color: #aec7ff76; }
+  .axis { background: #aec7ff35; }
+  .axis-x { height: 1px; width: 90%; }
+  .axis-y { height: 90%; width: 1px; }
+  .signal { width: 39%; max-width: 13rem; aspect-ratio: 1; background: linear-gradient(145deg, #ecf4ff, #9ab7f4 64%, #7292d9); clip-path: polygon(50% 0, 59% 41%, 100% 50%, 59% 59%, 50% 100%, 41% 59%, 0 50%, 41% 41%); }
+  .point { width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; }
+  .point-one { top: 28%; left: 69%; }
+  .point-two { right: 69%; bottom: 30%; }
+  .site-footer { min-height: 4.75rem; border-top: 1px solid var(--border); color: var(--muted); }
+  .site-footer nav { display: flex; flex-wrap: wrap; gap: 1.4rem; }
+  .site-footer a { font-size: .85rem; color: inherit; }
+  .site-footer a[aria-current] { font-weight: 700; }
+  noscript { display: block; margin-block-start: 1rem; }
+  @media (max-width: 42rem) {
+    .wrap { width: min(100% - 2rem, 72rem); }
+    .site-header { min-height: 4.3rem; }
+    .panel { grid-template-columns: minmax(0, 1fr); }
+    .panel-art { min-height: 9rem; }
+    .orbit { max-width: 11rem; }
+    .orbit-inner { max-width: 7.75rem; }
+    .signal { max-width: 5.25rem; }
+    .axis-x { width: 65%; }
+  }
+  @media (forced-colors: active) {
+    .button { border-color: ButtonText; }
+    .panel-art, .star { display: none; }
+    .panel { grid-template-columns: minmax(0, 1fr); }
+  }
+`;

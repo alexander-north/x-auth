@@ -1,0 +1,100 @@
+# XAuth
+
+Self-hosted single sign-on for applications on different domains. XAuth runs an OpenID Connect issuer on Cloudflare Workers and D1. People sign in with Google and can add a passkey for subsequent visits. Each application keeps its own session cookie and decides what its users can do.
+
+**Release candidate.** Intended for applications you operate. Review the [security boundaries](SECURITY.md) before admitting other users. This repository contains the issuer, a TypeScript client, two example applications and a scheduled maintenance Worker.
+
+## How sign-in works
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Application
+    participant X as XAuth
+    participant G as Google
+    B->>A: Sign in
+    A-->>B: Redirect with state, nonce and PKCE challenge
+    B->>X: Authorize
+    alt Active issuer session
+        X->>X: Reuse session
+    else Enrolled passkey
+        X->>B: WebAuthn challenge
+        B-->>X: Signed assertion
+    else Google sign-in
+        X->>G: Request identity
+        G-->>X: Verified identity
+    end
+    X-->>B: Review access when needed
+    B->>A: Return with authorization code and state
+    A->>X: Exchange code with verifier and client credentials
+    X-->>A: Signed ID token after admission check
+    A-->>B: Set a host-only session cookie after validation
+```
+
+A second app can reuse the central session through a redirect. No shared parent domain is required. XAuth uses [Better Auth](https://www.better-auth.com/) for the provider, Google sign-in and passkeys. The [client](packages/client/README.md) uses [oauth4webapi](https://github.com/panva/oauth4webapi). Applications can also use their own OIDC library.
+
+## Try it locally
+
+Use Node.js 24 and npm. From a fresh checkout, run the following commands. The tests use synthetic identities and disposable databases. The smoke test runs the built issuer under workerd with local bindings. It prepares a Google redirect without contacting Google.
+
+```sh
+npm ci --ignore-scripts
+npm run check
+npm test
+npm run build
+npx wrangler deploy --dry-run --outdir .wrangler/smoke
+node scripts/smoke.mjs
+```
+
+No live credentials are needed for these checks. The sample hosts are reserved example domains. A real browser sign-in requires your own HTTPS deployment and Google client.
+
+## Host an issuer
+
+1. Choose a stable HTTPS hostname. The host determines the passkey relying party and the issuer URL is part of every application's account key. Use separate domains and credentials for testing and production.
+2. Create a Google OAuth web client. Set its redirect URI to `https://auth.example.com/api/auth/callback/google` with your host substituted. Use only `openid`, `email` and `profile`. Check the sign-in audience, support contact, privacy page and terms for your deployment.
+3. Authenticate Wrangler and provision a D1 database in your Cloudflare account.
+
+```sh
+npx wrangler login
+npx wrangler d1 create xauth-example
+```
+
+4. Copy `wrangler.jsonc` to `wrangler.local.jsonc` next to it. Set a unique Worker name, custom-domain route, `ORIGIN` without a trailing slash, `SUPPORT_EMAIL` and the D1 name and ID. The example rate-limit namespace IDs should be unique to your deployment. Keep the `DB` binding name.
+5. Create an ignored `issuer.private.json` with three string properties. Use `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the web client and a stable `BETTER_AUTH_SECRET` generated from at least 32 random bytes. Store these securely. Never use example values or commit this file.
+6. Apply the migrations and deploy. Substitute your database name if you changed it.
+
+```sh
+npx wrangler d1 migrations apply xauth-example --remote --config wrangler.local.jsonc
+npm run deploy -- --secrets-file issuer.private.json
+```
+
+7. Visit `/health`, then `/login` and sign in as the intended operator. In a private D1 console, verify the exact email, verified status and Google binding before selecting the internal ID. Do not publish this output.
+
+```sql
+SELECT u.id, u.email, u.emailVerified
+FROM user AS u JOIN account AS a ON a.userId = u.id
+WHERE a.providerId = 'google' AND u.emailVerified = 1
+  AND u.email = 'operator@example.com';
+```
+
+8. After confirming a single match, set `ADMIN_USER_ID` using `npx wrangler secret put ADMIN_USER_ID --config wrangler.local.jsonc`. Open `/admin` to register your first application. The dashboard is unavailable until the verified operator is configured.
+9. Set up [maintenance and recovery](OPERATIONS.md) before relying on scheduled cleanup or backups. Test sign-in with the [two demos](examples/README.md) or [integrate an existing application](INTEGRATION.md).
+
+## Access and sessions
+
+| Mode | Who can sign in |
+| --- | --- |
+| Private | Explicitly granted subjects |
+| Invite | Explicit grants and verified email invitations bound on first claim |
+| Request | Explicit grants, with other users queued for review |
+| Public | Any signed-in identity |
+
+Invitations are database entries. The issuer sends no email. App roles, tenant isolation, billing and account linking belong in the app. Use the exact issuer and subject together. A user may have several independent Google identities.
+
+The issuer checks admission again at token exchange. Existing local sessions can survive withdrawal, account deletion and central logout. The SDK default is eight hours. To end local access immediately, check membership on protected requests or use revocable app sessions.
+
+## Contributing
+
+Start with [the contribution guide](CONTRIBUTING.md). Use synthetic examples and review the [security policy](SECURITY.md) before reporting a concern.
+
+Licensed under [Apache 2.0](LICENSE). Dependencies retain their own licenses.

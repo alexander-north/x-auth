@@ -1,0 +1,16 @@
+# Security policy
+
+## Reporting
+
+Please use **Security → Report a vulnerability** on this repository for confidential reports when available. If private reporting is unavailable, open a public issue requesting a private contact channel without technical details. Do not post secrets, personal data, request dumps, screenshots of credentials or live callback URLs. For an issue with a hosted instance, contact that operator privately.
+
+Use a disposable local instance and synthetic identities for testing. Include the affected revision, expected behavior, observed behavior and a minimal test where appropriate.
+
+## Deployment boundaries
+
+- This project is a release candidate. Track changes on the default branch and review updates before deploying. There is no independent certification or guaranteed support window.
+- Configure an exact HTTPS origin and register only applications you control. Dynamic client registration is disabled. A public app admission policy admits any signed-in identity.
+- Keep signing material, client credentials, deployment access and recovery keys separate. The public workflow uses read-only repository permissions and runs offline application tests. Never attach production secrets or deployment workflows to an untrusted checkout.
+- The verified operator controls registrations and admission. Account deletion requires a fresh session, confirmation and a valid operator. Transfer responsibilities before deleting an operator or client owner. Passkeys use the issuer host and require user verification.
+- Application session revocation, role checks and safe local account linking remain application responsibilities. Never identify a returning account solely by email.
+- Recheck the provider's code exchange and admission ordering on dependency upgrades. Review retention, cookie policies and the public policy pages for your actual deployment.

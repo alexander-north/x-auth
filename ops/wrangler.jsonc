@@ -1,0 +1,27 @@
+{
+  "workers_dev": false,
+  "triggers": {
+    "crons": [
+      "*/15 * * * *"
+    ]
+  },
+  "main": "maintenance.ts",
+  "vars": {
+    "PUBLIC_KEY": "REPLACE_WITH_YOUR_RSA_PUBLIC_KEY"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "xauth-example",
+      "database_id": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "database_name": "xauth-example-snapshots",
+      "binding": "ARCHIVE",
+      "database_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "compatibility_date": "2026-04-01",
+  "name": "xauth-maintenance-example",
+  "preview_urls": false
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@x-auth/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/client.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "oauth4webapi": "3.8.9"
+  },
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,13 @@
+name = "xauth-example-app-b"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "app-b.example.org", custom_domain = true }
+]
+
+[vars]
+OTHER_ORIGIN = "https://app-a.example.com"
+ISSUER = "https://auth.example.com/api/auth"
+APP_ORIGIN = "https://app-b.example.org"
