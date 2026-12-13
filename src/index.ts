@@ -58,7 +58,7 @@ async function route(request:Request,env:Env) {
   if(pages.includes(path)){
     const status=url.searchParams.get('status')
     const accessStatus=status==='pending'||status==='denied'?status:undefined
-    return html(renderPage(path,{accessStatus,supportEmail:env.SUPPORT_EMAIL}))
+    return html(renderPage(path,{accessStatus,supportEmail:env.SUPPORT_EMAIL,demo:!!env.DEMO_MODE,workspace:env.DEMO_WORKSPACE}))
   }
   const metadata=path==='/.well-known/oauth-authorization-server/api/auth'
   if(!metadata && path!=='/account/security' && path!=='/health' && path!=='/admin' && path!=='/consent' &&
@@ -132,7 +132,7 @@ async function route(request:Request,env:Env) {
     }
     const binding=await consentBinding(env.BETTER_AUTH_SECRET,session.session.id,query.toString())
     const proof=await binding.sign()
-    return html(renderPage('/consent',{consent:{proof,email:user.email,clientId:id,applicationName:client.client_name??undefined,
+    return html(renderPage('/consent',{demo:!!env.DEMO_MODE,consent:{proof,email:user.email,clientId:id,applicationName:client.client_name??undefined,
       destination:new URL(destination).host,scopes:(query.get('scope')||'').split(' ')}}))
   }
   return auth.handler(request)

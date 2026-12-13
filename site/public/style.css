@@ -92,3 +92,9 @@ footer{border-top:1px solid var(--edge);font-size:14px;color:var(--muted)}
 footer .wrap{padding:36px 0;gap:30px;flex-wrap:wrap}
 footer .logo{margin-right:auto;font-size:22px;color:var(--ink)}
 footer .logo svg{width:31px}
+
+.live{display:flex;align-items:center;justify-content:space-between;gap:28px;margin:16px 0 52px;padding:clamp(20px,3vw,40px);background:#f1f6ff;border:1px solid #d5e4ff;border-radius:22px}
+.live p{max-width:58ch;line-height:1.6;margin:14px 0 10px}
+.live .policy{color:#2154bf;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.live .btn{flex-shrink:0}
+@media(max-width:760px){.live{flex-direction:column;align-items:flex-start;gap:18px}.heading{flex-wrap:wrap}}

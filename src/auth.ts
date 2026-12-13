@@ -8,6 +8,8 @@ import {oauthProvider} from '@better-auth/oauth-provider'
 export interface Settings {
   ORIGIN: string
   SUPPORT_EMAIL?: string
+  DEMO_WORKSPACE?: string
+  DEMO_MODE?: 'setup'|'public'|'paused'
   GOOGLE_CLIENT_ID: string
   GOOGLE_CLIENT_SECRET: string
   BETTER_AUTH_SECRET: string
@@ -32,16 +34,23 @@ export function createAuth(env: Settings, database: D1Database, admin = false) {
     rateLimit:{enabled:true,storage:'memory'},
     disabledPaths: ['/token'],
     account: {accountLinking: {enabled:false}, encryptOAuthTokens:true},
-    databaseHooks:{account:{create:{before:identityOnly},update:{before:identityOnly}}},
+    databaseHooks:{
+      account:{create:{before:identityOnly},update:{before:identityOnly}},
+      user:{create:{before:async user=>{
+        if(env.DEMO_MODE && env.DEMO_MODE!=='public' &&
+            !(env.DEMO_MODE==='setup' && user.emailVerified && user.email.toLowerCase()===env.SUPPORT_EMAIL?.toLowerCase()))
+          return false
+      }}}
+    },
     socialProviders: {google: {
       clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET,
       disableDefaultScope: true, scope: scopes, includeGrantedScopes:false,
       prompt:'select_account',
     }},
-    session: {expiresIn: 7*86400, updateAge:86400},
+    session: env.DEMO_MODE ? {expiresIn:1800,disableSessionRefresh:true} : {expiresIn: 7*86400, updateAge:86400},
     plugins: [
       passkey({
-        rpID:new URL(env.ORIGIN).hostname, rpName:'XAuth', origin:env.ORIGIN,
+        rpID:new URL(env.ORIGIN).hostname, rpName:env.DEMO_MODE?'XAuth Live Demo':'XAuth', origin:env.ORIGIN,
         authenticatorSelection:{userVerification:'required',residentKey:'required'},
       }),
       jwt({disableSettingJwtHeader:true}),

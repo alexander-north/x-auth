@@ -178,6 +178,17 @@ async function setupAccount(): Promise<void> {
     }
   });
 
+  document.getElementById("demo-reset")?.addEventListener("click", async () => {
+    if (!confirm("End all demo sessions and clear both apps’ consent? Your account and passkeys will remain.")) return;
+    try {
+      const result = await fetch("/demo/end", {method:"POST", headers:{"X-XAuth":"1"}});
+      if (!result.ok) throw Error();
+      window.location.replace("/login");
+    } catch {
+      showStatus(status, "Could not reset the demo. Sign in again and retry.", true);
+    }
+  });
+
   signOut.addEventListener("click", async () => {
     signOut.disabled = true;
     showStatus(status, "Signing out…");

@@ -63,5 +63,5 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}) {
     else return invalid()
     return Response.redirect(env.ORIGIN+'/admin',303)
   }
-  return dashboard(request,db,env.ADMIN_USER_ID!)
+  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public')
 }

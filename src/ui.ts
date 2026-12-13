@@ -1,5 +1,7 @@
 export interface PageOptions {
   supportEmail?: string;
+  demo?: boolean;
+  workspace?: string;
   consent?: {
     proof: string;
     email: string;
@@ -70,10 +72,16 @@ function accessPage(accessStatus: PageOptions["accessStatus"]): string {
     <a class="button secondary" href="/login">Back to sign in ${arrow}</a>`;
 }
 
-const pages = {
+function pageContent({demo, workspace:host}: PageOptions) {
+  const workspace = demo && host && /^https:\/\/[a-z0-9.-]+$/.test(host)
+    ? `<a class="button secondary" href="${host}/">Open Workspace ${arrow}</a>` : "";
+  const note = '<p class="intro">This demo uses your real Google identity. Visitor accounts expire after seven days of inactivity. <a href="/privacy">Privacy details</a></p>';
+  return {
   "/": {
-    title: "XAuth",
-    body: `<h1>XAuth</h1>
+    title: demo ? "XAuth Live Demo" : "XAuth",
+    body: demo ? `<h1>XAuth Live Demo</h1>
+      <p>Try single sign-on across two sample apps. Sign in with Google, add a passkey in your account, then sign out and use your passkey to return.</p>
+      ${note}<div class="actions"><a class="button primary" href="/login">Try Google or a passkey ${arrow}</a>${workspace}</div>` : `<h1>XAuth</h1>
       <p class="intro">Sign in with Google or a registered passkey to use connected XAuth apps. Review what each app can access and manage your sign-in sessions here.</p>
       <div class="actions">
         <a class="button primary" href="/login">Sign in ${arrow}</a>
@@ -86,13 +94,14 @@ const pages = {
       <p class="intro">Choose the Google account you want to use. This sets the identity for new XAuth sign-ins in this browser.</p>
       <button class="button primary" type="button" id="google-sign-in" disabled>Continue with Google ${arrow}</button>
       <button class="button secondary" id="use-key" hidden>Use a passkey</button>
-      ${status()}`,
+      ${status()}${demo ? note : ""}`,
   },
   "/account": {
     title: "Your account",
     body: `<h1>Your account</h1>
       <p class="intro">Manage your XAuth sessions here. Signing out leaves Google and connected apps signed in. Sign out of each app separately.</p>
       <div id="account-content" hidden>
+        ${workspace}
         <section class="account-section" aria-labelledby="profile-heading">
           <h2 id="profile-heading">Profile</h2>
           <dl class="details">
@@ -115,7 +124,7 @@ const pages = {
           <p id="fresh" hidden><a href="/login">Sign in again</a> to change security settings within five minutes.</p>
           <details id="erase" hidden>
             <summary>Delete account</summary>
-            <p>This permanently removes your XAuth identity, passkeys, consents and private access. Signing in again creates a new identity. Google and connected app data and sessions remain separate. If enabled, scheduled backups can retain recovery records for up to 12 months.</p>
+            <p>This permanently removes your XAuth identity, passkeys, consents and private access. Signing in again creates a new identity. Google and connected app data and sessions remain separate. ${demo ? "The apps check for deletion when you return. Remove any saved demo passkey from your password manager too." : "If enabled, scheduled backups can retain recovery records for up to 12 months."}</p>
             <form id="erase-form">
               <label>Enter your account email <input name="email" required type="email" autocomplete="off"></label>
               <label>Type DELETE <input name="confirm" pattern="DELETE" required autocomplete="off"></label>
@@ -126,24 +135,25 @@ const pages = {
           ${status("key-status")}
         </section>
         <button type="button" class="button secondary" id="sign-out" disabled>Sign out here ${arrow}</button>
+        ${demo ? '<button class="button secondary" id="demo-reset" type="button">End all demo sessions and clear consent</button>' : ""}
       </div>
       <p class="status" id="status" role="status" aria-live="polite">Loading your account…</p>
       <a href="/login" id="account-login" hidden>Go to sign in</a>`,
   },
   "/privacy": {
     title: "Privacy",
-    body: `<h1>Privacy</h1>
+    body: `${demo ? "<h1>Live demo privacy</h1>" : "<h1>Privacy</h1>"}
       <div class="prose">
         <h2>Signing in with Google</h2>
         <p>XAuth receives your Google account identifier, email address, verification status, name and profile picture when available. We store these details in Cloudflare D1 to recognize your account and show you which identity is signed in. We discard Google sign-in tokens after use.</p>
         <p>We use cookies for sign-in and session management. Session records may include your IP address and browser information. You can review active sessions in <a href="/account">account settings</a>.</p>
         <h2>What connected apps receive</h2>
         <p>When you approve access, the app receives an XAuth account identifier. Depending on the permissions you approve, it may also receive your email address and verification status, name and profile picture. The same account identifier can be used across connected apps. We store permissions and access grants so you can sign in again.</p>
-        <p>For apps requiring approval, we record your account identifier and email address for administrator review. An administrator may use a verified Google account link to connect an existing app account. Each app manages its own sessions and data.</p>
+        ${demo ? "<p>Workspace and Analytics are demonstration apps. Each keeps an encrypted session cookie for up to 30 minutes. This demo has its own database. It does not share accounts with other XAuth deployments.</p>" : "<p>For apps requiring approval, we record your account identifier and email address for administrator review. An administrator may use a verified Google account link to connect an existing app account. Each app manages its own sessions and data.</p>"}
         <h2>Security and retention</h2>
-        <p>Optional passkeys store a public key and device metadata here. Your biometric data stays on your device. When scheduled cleanup is enabled, we keep security events such as sign-ins, app exchanges and access changes for 30 days, and pending access requests for 90 days. The maintenance Worker checks every 15 minutes for expired tokens and sessions. If backups are enabled, encrypted monthly copies of identity links and app access records are retained for up to 12 months.</p>
+        <p>Optional passkeys store a public key and device metadata here. Your biometric data stays on your device. ${demo ? "Up to five passkeys can be registered per account. We check every 15 minutes to remove expired sessions and tokens, security events older than seven days and visitor accounts after seven days without a sign-in, app authorization or passkey enrollment. The operator and app owners are exempt. We do not make monthly archives. Cloudflare database recovery history may retain deleted data for up to 30 days.</p>" : "When scheduled cleanup is enabled, we keep security events such as sign-ins, app exchanges and access changes for 30 days, and pending access requests for 90 days. The maintenance Worker checks every 15 minutes for expired tokens and sessions. If backups are enabled, encrypted monthly copies of identity links and app access records are retained for up to 12 months.</p>"}
         <h2>Managing your information</h2>
-        <p>You can delete your account in <a href="/account">account settings</a>. Operators and application owners must transfer responsibility first. Deletion clears live identity links, passkeys, grants and consents. Existing app sessions can continue until they expire or you sign out there.</p>
+        <p>You can delete your account in <a href="/account">account settings</a>. Operators and application owners must transfer responsibility first. Deletion clears live identity links, passkeys, grants and consents. ${demo ? "Demo apps check for deletion on the next request. You can remove the saved passkey separately in your device settings." : "Existing app sessions can continue until they expire or you sign out there."}</p>
         <p>Signing out ends a session. Your account, consent records and app data remain stored. To ask about access, correction or deletion of your XAuth account information, contact your administrator. Contact the connected app for data it holds separately.</p>
       </div>`,
   },
@@ -152,12 +162,15 @@ const pages = {
     body: `<h1>Terms</h1>
       <div class="prose">
         <p>Use an account you’re authorized to access. Review a connected app’s request before granting access to your account information.</p>
+        ${demo ? "<p>This temporary demonstration is for evaluating XAuth. Use only your own identity. Do not store business information or rely on continued access. The service may be paused or reset.</p>" : ""}
         <p>Connected apps may have their own terms. Questions about account access can be directed to your administrator.</p>
       </div>`,
   },
-};
+  };
+}
 
 export function renderPage(path: string, options: PageOptions = {}): string {
+  const pages = pageContent(options);
   const page = path === "/consent"
     ? { title: "App consent", body: consentPage(options.consent) }
     : path === "/access"
@@ -188,7 +201,7 @@ export function renderPage(path: string, options: PageOptions = {}): string {
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header wrap">
-    <a class="brand" href="/">${star}<span>XAuth</span></a>
+    <a class="brand" href="/">${star}<span>${options.demo ? "XAuth Live Demo" : "XAuth"}</span></a>
     ${path === "/account" ? "" : '<a class="account-link" href="/account">My account</a>'}
   </header>
   <main class="wrap" id="main" tabindex="-1">
@@ -207,7 +220,7 @@ export function renderPage(path: string, options: PageOptions = {}): string {
     <nav aria-label="Footer">
       <a href="/privacy"${path === "/privacy" ? ' aria-current="page"' : ""}>Privacy</a>
       <a href="/terms"${path === "/terms" ? ' aria-current="page"' : ""}>Terms</a>
-      <a href="/admin">Admin</a>
+      ${options.demo ? "" : '<a href="/admin">Admin</a>'}
     </nav>
   </footer>
 </body>
