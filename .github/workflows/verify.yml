@@ -22,6 +22,8 @@ jobs:
       - if: always()
         run: npx --no-install wrangler deploy --dry-run --outdir .wrangler/smoke
       - run: node scripts/smoke.mjs
+      - run: npm run site:check
+      - run: npx --no-install wrangler deploy --config site/wrangler.jsonc --dry-run
       - run: npx --no-install wrangler d1 migrations apply xauth-example --local
       - run: npx --no-install wrangler deploy --dry-run --config examples/app-a/wrangler.toml
       - run: npx --no-install wrangler deploy --dry-run --config examples/app-b/wrangler.toml

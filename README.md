@@ -1,5 +1,7 @@
 # XAuth
 
+[Project site](https://xauth.xandernorth.com/) · [Documentation](https://xauth.xandernorth.com/docs/) · [Architecture](https://xauth.xandernorth.com/architecture/) · [Interactive demo](https://xauth.xandernorth.com/#demo)
+
 Self-hosted single sign-on for applications on different domains. XAuth runs an OpenID Connect issuer on Cloudflare Workers and D1. People sign in with Google and can add a passkey for subsequent visits. Each application keeps its own session cookie and decides what its users can do.
 
 **Release candidate.** Intended for applications you operate. Review the [security boundaries](SECURITY.md) before admitting other users. This repository contains the issuer, a TypeScript client, two example applications and a scheduled maintenance Worker.
