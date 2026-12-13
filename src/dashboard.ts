@@ -13,7 +13,7 @@ const field=(name:string,value:string)=>`<input type="hidden" name="${name}" val
 const action=(label:string,op:string,id:string,target:string)=>`<form method="post">${field('client',id)}${field('target',target)}
   <button name="action" value="${op}">${label}</button></form>`
 
-export async function dashboard(request:Request,db:D1Database,operator:string){
+export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false){
   const query=new URL(request.url).searchParams
   const offset=Math.max(0,Math.min(1000000,parseInt(query.get('offset')||'0',10)||0))
   const [people,apps,links,events,jobs,summary]=await db.batch([
@@ -46,7 +46,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string){
   if(counts.errors) alerts.push('Server errors in the last 15 minutes. Review the event history.')
   if(counts.rejected>=10) alerts.push('Elevated request failures in the last 15 minutes.')
   if(counts.limits) alerts.push('Rate limiting active in the last 15 minutes. Throttled events are sampled.')
-  const jobsView=['backup','cleanup'].map(name=>{
+  const jobsView=(demo?['cleanup']:['backup','cleanup']).map(name=>{
     const job=(jobs.results as unknown as Job[]).find(j=>j.job===name)
     const label=name==='backup'?'Monthly backup':'Cleanup'
     const stale=name==='backup'?new Date().toISOString().slice(0,7)!==time(job?.succeeded??null).slice(0,7):
@@ -84,9 +84,9 @@ export async function dashboard(request:Request,db:D1Database,operator:string){
   const audit=(events.results as unknown as EventRow[]).map(e=>`<tr><td>${time(e.at)}</td><td>${escape(e.event)} ${e.status??''}</td>
       <td>${escape(e.name)}</td><td>${escape(e.email)||escape(e.ref)}</td></tr>`).join('')
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-  <title>Operations · XAuth</title><style>${style}</style>
+  <title>Operations · XAuth</title><style>${style}${readOnly?'form,#apps+p+section>details:last-child{display:none}':''}</style>
   <header><nav><a href="/account">✦ XAuth</a><a href="#users">Users</a><a href="#apps">Applications</a><a href="#activity">Activity</a></nav></header>
-  <main><h1>Operations</h1><section><div class="row">${[[counts.users,'Accounts'],[clients.length,'Apps'],[counts.issues,'Tokens issued · 24h'],[counts.errors,'Server errors · 15m']].map(([value,label])=>`<div class="metric">${value}<small>${label}</small></div>`).join('')}</div>
+  <main><h1>Operations</h1>${readOnly?'<p>Live demo · Read-only. Only Workspace and Analytics can request access.</p>':''}<section><div class="row">${[[counts.users,'Accounts'],[clients.length,'Apps'],[counts.issues,'Tokens issued · 24h'],[counts.errors,'Server errors · 15m']].map(([value,label])=>`<div class="metric">${value}<small>${label}</small></div>`).join('')}</div>
     <div class="jobs">${jobsView}</div><div class="${alerts.length?'warn':'ok'}">${alerts.join('<br>')||'No active alerts'} · <a href="/admin">Refresh</a></div></section>
   <h2 id="users">Users</h2><p>Public apps accept every signed-in user. Restricted access includes eligible invitations. App roles are managed by each application. Existing app sessions can continue after revocation.</p>
   <section><form method="post">${field('action','lookup')}<input type="email" autocomplete="off" required name="target" aria-label="Account email" placeholder="Account email"><button>Look up user ID</button></form>
@@ -95,7 +95,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string){
   <section>${cards}<details class="item"><summary>Register an application</summary>
   <p>Use a bare HTTPS origin without a trailing slash. Store the returned secret immediately.</p>
   <form method="post"><input name="name" required placeholder="Application name"><input type="url" required name="origin" placeholder="https://app.example.com"><select name="basePath" aria-label="Callback path"><option value="/auth">/auth/callback</option><option value="/api/xauth">/api/xauth/callback</option></select><select name="model" aria-label="Access mode">${choices()}</select><button name="action" value="create">Register app</button></form></details></section>
-  <h2 id="activity">Recent activity</h2><p>Latest 50 events · 30 days of history. Redirects and responses are separate from completed sign-ins and token issuance.</p>
+  <h2 id="activity">Recent activity</h2><p>Latest 50 events · ${demo?7:30} days of history. Redirects and responses are separate from completed sign-ins and token issuance.</p>
   <section class="scroll"><table><thead><tr><th>Time</th><th>Event</th><th>Application</th><th>Account or reference</th></tr></thead><tbody>${audit}</tbody></table></section></main></html>`,{headers:{'Content-Type':'text/html; charset=utf-8'}})
 }
 

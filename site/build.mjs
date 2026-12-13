@@ -72,8 +72,12 @@ const home=`<div class="intro"><section class="wrap hero">
 <span>${icon('fingerprint')}Passkeys</span>
 <span><i class="ts">TS</i>TypeScript</span></div></div>
 <section class="wrap try" id="demo"><div class="eyebrow">Interactive demo</div>
-<div class="heading"><h2>See it in action</h2><button id="reset" class="text">${icon('reset')} Reset demo</button></div>
-<p>Sign in to one app, then open the other. Try signing out of just one.</p>
+<div class="live"><div><h2>Try live sign-in</h2>
+<p>Use Google, add a passkey and switch between two real apps. Demo accounts expire after seven days of inactivity.</p>
+<a class="policy" href="https://xauth-demo.xandernorth.com/privacy">How the demo uses your data</a></div>
+<a class="btn primary" href="https://xauth-demo.xandernorth.com/">Open live demo ${icon('up')}</a></div>
+<div class="heading"><h2>Try the simulation</h2><button id="reset" class="text">${icon('reset')} Reset demo</button></div>
+<p>Use a fictional identity. Sign in to one app, then open the other. Try signing out of just one.</p>
 <noscript>Enable JavaScript to try the interactive demo.</noscript>
 <div class="lab"><div class="sessions">
 <div class="issuer"><img src="/favicon.svg" alt="" width="36" height="36"><div><strong>XAuth</strong><small id="identity">No shared sign-in yet</small></div><button class="text" hidden id="end">End SSO</button></div>
