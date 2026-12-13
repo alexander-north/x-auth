@@ -3,7 +3,7 @@ import issuer from '../../src/index.ts'
 import {createAuth} from '../../src/auth.ts'
 import {active,cleanupDemo,resetDemo} from './maintenance.ts'
 
-type Env=Parameters<typeof issuer.fetch>[1] & { CLOCK:DurableObjectNamespace<DemoClock>; DEMO_MODE:'setup'|'public'|'paused' }
+type Env=Parameters<typeof issuer.fetch>[1] & { GOOGLE_SITE_VERIFICATION?:string; CLOCK:DurableObjectNamespace<DemoClock>; DEMO_MODE:'setup'|'public'|'paused' }
 
 // Only the two demo Workers receive this named service binding.
 export class DemoSessions extends WorkerEntrypoint<Env> {
@@ -62,6 +62,13 @@ export default {
     // Freeze browser registration after the two operator-controlled clients are created.
     if(url.pathname==='/admin' && req.method==='POST' && env.DEMO_MODE!=='setup')
       return new Response('Demo administration is read-only.',{status:403})
-    return issuer.fetch(req,env,ctx)
+    const response=await issuer.fetch(req,env,ctx)
+    const tag=env.GOOGLE_SITE_VERIFICATION
+    if(url.pathname==='/' && response.ok && tag && /^[A-Za-z0-9_-]{20,100}$/.test(tag)){
+      return new HTMLRewriter().on('head',{element(head){
+        head.prepend(`<meta name="google-site-verification" content="${tag}">`,{html:true})
+      }}).transform(response)
+    }
+    return response
   }
 }
