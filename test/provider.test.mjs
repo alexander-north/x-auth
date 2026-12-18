@@ -526,3 +526,33 @@ test('operator sees alerts, effective invitations, escaped names and can end oth
   assert.equal(await db.prepare('SELECT 1 FROM app_email_invites WHERE revoked_at IS NULL').first(),null)
   assert.ok(await db.prepare("SELECT 1 FROM audit WHERE event='operator.endSessions'").first())
 })
+
+test('a configured issuer keeps its display identity, host and UI header',async t=>{
+  const {db}=await fixture(t)
+  const settings={...env,DB:db,APP_NAME:'Example Accounts',APP_SHORT_NAME:'Example',UI_HEADER:'X-Example-App'}
+  const get=(path,headers={})=>worker.fetch(new Request(ORIGIN+path,{headers}),settings)
+  for(const path of ['/','/login','/account','/privacy','/terms']){
+    const page=await get(path)
+    assert.equal(page.status,200)
+    const body=await page.text()
+    assert.match(body,/data-app-name="Example Accounts"/)
+    assert.match(body,/data-ui-header="X-Example-App"/)
+    assert.doesNotMatch(body,/Live Demo|demo-reset/)
+    if(path==='/privacy')assert.match(body,/mailto:support@example.com/)
+  }
+  const options='/api/auth/passkey/generate-authenticate-options'
+  assert.equal((await get(options)).status,403)
+  assert.equal((await get(options,{'X-Other':'1'})).status,403)
+  const challenge=await get(options,{'X-Example-App':'1'})
+  assert.equal(challenge.status,200)
+  const result=await challenge.json()
+  assert.equal(result.rpId,new URL(ORIGIN).hostname)
+  assert.equal(result.userVerification,'required')
+  const discovery=await get('/api/auth/.well-known/openid-configuration')
+  assert.equal((await discovery.json()).issuer,ORIGIN+'/api/auth')
+  const invalid=await worker.fetch(new Request(ORIGIN+'/'),{...settings,APP_NAME:'<unsafe>',APP_SHORT_NAME:'<unsafe>',UI_HEADER:'Cookie'})
+  const fallback=await invalid.text()
+  assert.doesNotMatch(fallback,/unsafe/)
+  assert.match(fallback,/data-ui-header="X-XAuth"/)
+  assert.match(fallback,/data-app-name="XAuth"/)
+})

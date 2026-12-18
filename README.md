@@ -82,6 +82,15 @@ WHERE a.providerId = 'google' AND u.emailVerified = 1
 8. After confirming a single match, set `ADMIN_USER_ID` using `npx wrangler secret put ADMIN_USER_ID --config wrangler.local.jsonc`. Open `/admin` to register your first application. The dashboard is unavailable until the verified operator is configured.
 9. Set up [maintenance and recovery](OPERATIONS.md) before relying on scheduled cleanup or backups. Test sign-in with the [two demos](examples/README.md) or [integrate an existing application](INTEGRATION.md).
 
+## Using a shared source tree
+
+Keep each deployment's local configuration and credentials outside version control. Deploy a reviewed commit from a clean checkout. The template names and database IDs are examples. A production issuer uses `src/index.ts` and its own non-demo bindings. Leave `DEMO_MODE` unset.
+
+- Set `APP_NAME` for the issuer name displayed in the UI and passkey prompts. Optionally set `APP_SHORT_NAME` for shorter references. Use up to 64 letters, digits, spaces, dots, underscores or hyphens, starting with a letter or digit. The default is XAuth.
+- When migrating an existing UI with a custom request header, set `UI_HEADER` to its existing `X-` prefixed name. The browser and issuer use it together for account and passkey requests. The default is `X-XAuth`.
+- Preserve the issuer hostname, origin, signing keys, app credentials and callback URLs. Set `OTHER_ORIGIN` in both example apps if you use the cross-app links.
+- Before deploying, compare Cloudflare bindings with the last working version. Keep a private record of the source commit, configuration, recovery key location and rollback version. Rehearse recovery with the existing archive.
+
 ## Access and sessions
 
 | Mode | Who can sign in |

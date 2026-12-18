@@ -1,6 +1,6 @@
 # Run once in PowerShell 7 as the recovery owner. Never overwrite an existing key.
 $ErrorActionPreference = 'Stop'
-$dir = Join-Path $env:LOCALAPPDATA 'XAuthRecovery'
+$dir = if ($env:XAUTH_RECOVERY_DIR) { $env:XAUTH_RECOVERY_DIR } else { Join-Path $env:LOCALAPPDATA 'XAuthRecovery' }
 [void][IO.Directory]::CreateDirectory($dir)
 $key = Join-Path $dir 'recovery.dpapi'
 if (!(Test-Path -LiteralPath $key)) {

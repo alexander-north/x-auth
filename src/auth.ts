@@ -4,8 +4,9 @@ import {APIError} from 'better-auth/api'
 import {admit} from './admission.ts'
 import {jwt} from 'better-auth/plugins'
 import {oauthProvider} from '@better-auth/oauth-provider'
+import {branding, type Branding} from './branding.ts'
 
-export interface Settings {
+export interface Settings extends Branding {
   ORIGIN: string
   SUPPORT_EMAIL?: string
   DEMO_WORKSPACE?: string
@@ -26,8 +27,9 @@ async function identityOnly() {
 }
 
 export function createAuth(env: Settings, database: D1Database, admin = false) {
+  const {name}=branding(env)
   return betterAuth({
-    appName: 'XAuth', baseURL: env.ORIGIN,
+    appName: name, baseURL: env.ORIGIN,
     logger:{disabled:true},
     secret: env.BETTER_AUTH_SECRET, database,
     advanced:{ipAddress:{ipAddressHeaders:['cf-connecting-ip']}},
@@ -50,7 +52,7 @@ export function createAuth(env: Settings, database: D1Database, admin = false) {
     session: env.DEMO_MODE ? {expiresIn:1800,disableSessionRefresh:true} : {expiresIn: 7*86400, updateAge:86400},
     plugins: [
       passkey({
-        rpID:new URL(env.ORIGIN).hostname, rpName:env.DEMO_MODE?'XAuth Live Demo':'XAuth', origin:env.ORIGIN,
+        rpID:new URL(env.ORIGIN).hostname, rpName:env.DEMO_MODE?'XAuth Live Demo':name, origin:env.ORIGIN,
         authenticatorSelection:{userVerification:'required',residentKey:'required'},
       }),
       jwt({disableSettingJwtHeader:true}),
