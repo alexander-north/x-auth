@@ -1,4 +1,7 @@
+import {branding, type Branding} from './branding.ts'
+
 export interface PageOptions {
+  brand?: Branding;
   supportEmail?: string;
   demo?: boolean;
   workspace?: string;
@@ -30,11 +33,11 @@ function status(id = "status"): string {
   return `<p class="status" id="${id}" role="status" aria-live="polite"></p>`;
 }
 
-function consentPage(consent: PageOptions["consent"]): string {
+function consentPage(consent: PageOptions["consent"], name: string): string {
   if (!consent) {
     return `<h1>We couldn’t verify this request</h1>
       <p class="intro">Return to the app and start the sign-in process again.</p>
-      <a class="button secondary" href="/">Back to XAuth ${arrow}</a>`;
+      <a class="button secondary" href="/">Back to ${name} ${arrow}</a>`;
   }
 
   const scopes = consent.scopes.map((scope) => {
@@ -72,17 +75,18 @@ function accessPage(accessStatus: PageOptions["accessStatus"]): string {
     <a class="button secondary" href="/login">Back to sign in ${arrow}</a>`;
 }
 
-function pageContent({demo, workspace:host}: PageOptions) {
+function pageContent({demo, workspace:host}: PageOptions, name: string, short: string) {
+  const heading = name.startsWith(short + " ") ? short + "<br>" + name.slice(short.length + 1) : name;
   const workspace = demo && host && /^https:\/\/[a-z0-9.-]+$/.test(host)
     ? `<a class="button secondary" href="${host}/">Open Workspace ${arrow}</a>` : "";
   const note = '<p class="intro">This demo uses your real Google identity. Visitor accounts expire after seven days of inactivity. <a href="/privacy">Privacy details</a></p>';
   return {
   "/": {
-    title: demo ? "XAuth Live Demo" : "XAuth",
+    title: demo ? "XAuth Live Demo" : name,
     body: demo ? `<h1>XAuth Live Demo</h1>
       <p>Try single sign-on across two sample apps. Sign in with Google, add a passkey in your account, then sign out and use your passkey to return.</p>
-      ${note}<div class="actions"><a class="button primary" href="/login">Try Google or a passkey ${arrow}</a>${workspace}</div>` : `<h1>XAuth</h1>
-      <p class="intro">Sign in with Google or a registered passkey to use connected XAuth apps. Review what each app can access and manage your sign-in sessions here.</p>
+      ${note}<div class="actions"><a class="button primary" href="/login">Try Google or a passkey ${arrow}</a>${workspace}</div>` : `<h1>${heading}</h1>
+      <p class="intro">Sign in with Google or a registered passkey to use connected ${short} apps. Review what each app can access and manage your sign-in sessions here.</p>
       <div class="actions">
         <a class="button primary" href="/login">Sign in ${arrow}</a>
         <a class="button secondary" href="/account">Manage account</a>
@@ -91,7 +95,7 @@ function pageContent({demo, workspace:host}: PageOptions) {
   "/login": {
     title: "Sign in",
     body: `<h1>Sign in</h1>
-      <p class="intro">Choose the Google account you want to use. This sets the identity for new XAuth sign-ins in this browser.</p>
+      <p class="intro">Choose the Google account you want to use. This sets the identity for new ${short} sign-ins in this browser.</p>
       <button class="button primary" type="button" id="google-sign-in" disabled>Continue with Google ${arrow}</button>
       <button class="button secondary" id="use-key" hidden>Use a passkey</button>
       ${status()}${demo ? note : ""}`,
@@ -99,7 +103,7 @@ function pageContent({demo, workspace:host}: PageOptions) {
   "/account": {
     title: "Your account",
     body: `<h1>Your account</h1>
-      <p class="intro">Manage your XAuth sessions here. Signing out leaves Google and connected apps signed in. Sign out of each app separately.</p>
+      <p class="intro">Manage your ${name} sessions here. Signing out leaves Google and connected apps signed in. Sign out of each app separately.</p>
       <div id="account-content" hidden>
         ${workspace}
         <section class="account-section" aria-labelledby="profile-heading">
@@ -124,7 +128,7 @@ function pageContent({demo, workspace:host}: PageOptions) {
           <p id="fresh" hidden><a href="/login">Sign in again</a> to change security settings within five minutes.</p>
           <details id="erase" hidden>
             <summary>Delete account</summary>
-            <p>This permanently removes your XAuth identity, passkeys, consents and private access. Signing in again creates a new identity. Google and connected app data and sessions remain separate. ${demo ? "The apps check for deletion when you return. Remove any saved demo passkey from your password manager too." : "If enabled, scheduled backups can retain recovery records for up to 12 months."}</p>
+            <p>This permanently removes your ${short} identity, passkeys, consents and private access. Signing in again creates a new identity. Google and connected app data and sessions remain separate. ${demo ? "The apps check for deletion when you return. Remove any saved demo passkey from your password manager too." : "If enabled, scheduled backups can retain recovery records for up to 12 months."}</p>
             <form id="erase-form">
               <label>Enter your account email <input name="email" required type="email" autocomplete="off"></label>
               <label>Type DELETE <input name="confirm" pattern="DELETE" required autocomplete="off"></label>
@@ -145,16 +149,16 @@ function pageContent({demo, workspace:host}: PageOptions) {
     body: `${demo ? "<h1>Live demo privacy</h1>" : "<h1>Privacy</h1>"}
       <div class="prose">
         <h2>Signing in with Google</h2>
-        <p>XAuth receives your Google account identifier, email address, verification status, name and profile picture when available. We store these details in Cloudflare D1 to recognize your account and show you which identity is signed in. We discard Google sign-in tokens after use.</p>
+        <p>${name} receives your Google account identifier, email address, verification status, name and profile picture when available. We store these details in Cloudflare D1 to recognize your account and show you which identity is signed in. We discard Google sign-in tokens after use.</p>
         <p>We use cookies for sign-in and session management. Session records may include your IP address and browser information. You can review active sessions in <a href="/account">account settings</a>.</p>
         <h2>What connected apps receive</h2>
-        <p>When you approve access, the app receives an XAuth account identifier. Depending on the permissions you approve, it may also receive your email address and verification status, name and profile picture. The same account identifier can be used across connected apps. We store permissions and access grants so you can sign in again.</p>
+        <p>When you approve access, the app receives your ${short} account identifier. Depending on the permissions you approve, it may also receive your email address and verification status, name and profile picture. The same account identifier can be used across connected apps. We store permissions and access grants so you can sign in again.</p>
         ${demo ? "<p>Workspace and Analytics are demonstration apps. Each keeps an encrypted session cookie for up to 30 minutes. This demo has its own database. It does not share accounts with other XAuth deployments.</p>" : "<p>For apps requiring approval, we record your account identifier and email address for administrator review. An administrator may use a verified Google account link to connect an existing app account. Each app manages its own sessions and data.</p>"}
         <h2>Security and retention</h2>
         <p>Optional passkeys store a public key and device metadata here. Your biometric data stays on your device. ${demo ? "Up to five passkeys can be registered per account. We check every 15 minutes to remove expired sessions and tokens, security events older than seven days and visitor accounts after seven days without a sign-in, app authorization or passkey enrollment. The operator and app owners are exempt. We do not make monthly archives. Cloudflare database recovery history may retain deleted data for up to 30 days.</p>" : "When scheduled cleanup is enabled, we keep security events such as sign-ins, app exchanges and access changes for 30 days, and pending access requests for 90 days. The maintenance Worker checks every 15 minutes for expired tokens and sessions. If backups are enabled, encrypted monthly copies of identity links and app access records are retained for up to 12 months.</p>"}
         <h2>Managing your information</h2>
         <p>You can delete your account in <a href="/account">account settings</a>. Operators and application owners must transfer responsibility first. Deletion clears live identity links, passkeys, grants and consents. ${demo ? "Demo apps check for deletion on the next request. You can remove the saved passkey separately in your device settings." : "Existing app sessions can continue until they expire or you sign out there."}</p>
-        <p>Signing out ends a session. Your account, consent records and app data remain stored. To ask about access, correction or deletion of your XAuth account information, contact your administrator. Contact the connected app for data it holds separately.</p>
+        <p>Signing out ends a session. Your account, consent records and app data remain stored. To ask about access, correction or deletion of your ${short} account information, contact your administrator. Contact the connected app for data it holds separately.</p>
       </div>`,
   },
   "/terms": {
@@ -170,26 +174,29 @@ function pageContent({demo, workspace:host}: PageOptions) {
 }
 
 export function renderPage(path: string, options: PageOptions = {}): string {
-  const pages = pageContent(options);
+  const {name, short, uiHeader} = branding(options.brand);
+  const pages = pageContent(options, name, short);
+  const wordmark = name.startsWith(short + " ")
+    ? `${short} <span class="brand-sub">${name.slice(short.length+1)}</span>` : name;
   const page = path === "/consent"
-    ? { title: "App consent", body: consentPage(options.consent) }
+    ? { title: "App consent", body: consentPage(options.consent, name) }
     : path === "/access"
       ? { title: "Account access", body: accessPage(options.accessStatus) }
       : Object.hasOwn(pages, path) ? pages[path as keyof typeof pages] : {
         title: "Page not found",
-        body: `<h1>Page not found</h1><a class="button secondary" href="/">Back to XAuth ${arrow}</a>`,
+        body: `<h1>Page not found</h1><a class="button secondary" href="/">Back to ${name} ${arrow}</a>`,
       };
   const email = options.supportEmail;
   const body = path === "/privacy" && email && /^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
     ? page.body.replace("contact your administrator", `contact <a href="mailto:${email}">${email}</a>`)
     : page.body;
-  const title = path === "/" ? page.title : `${page.title} · XAuth`;
+  const title = path === "/" ? page.title : `${page.title} · ${name}`;
   const script = ["/login", "/consent", "/account", "/access"].includes(path)
     ? '<script type="module" src="/ui.js"></script>'
     : "";
 
   return `<!doctype html>
-<html lang="en">
+<html lang="en" data-ui-header="${uiHeader}" data-app-name="${name}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -201,7 +208,7 @@ export function renderPage(path: string, options: PageOptions = {}): string {
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header wrap">
-    <a class="brand" href="/">${star}<span>${options.demo ? "XAuth Live Demo" : "XAuth"}</span></a>
+    <a class="brand" href="/">${star}<span>${options.demo ? "XAuth Live Demo" : wordmark}</span></a>
     ${path === "/account" ? "" : '<a class="account-link" href="/account">My account</a>'}
   </header>
   <main class="wrap" id="main" tabindex="-1">

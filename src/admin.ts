@@ -1,3 +1,4 @@
+import {branding} from './branding.ts'
 import {dashboard} from './dashboard.ts'
 import {createAuth, type Settings} from './auth.ts'
 import {setAccessModel, grantAccess, revokeAccess, inviteAccess, revokeInvite, type AccessModel} from './admission.ts'
@@ -63,5 +64,5 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}) {
     else return invalid()
     return Response.redirect(env.ORIGIN+'/admin',303)
   }
-  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public')
+  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name)
 }

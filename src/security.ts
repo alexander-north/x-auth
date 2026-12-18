@@ -1,3 +1,4 @@
+import {branding} from './branding.ts'
 import type {Auth,Settings} from './auth.ts'
 
 const deny=()=>Response.json({error:'Sign in again and refresh your account to continue.'},{status:403})
@@ -12,7 +13,7 @@ export async function security(req:Request,env:Settings & {DB:D1Database},auth:A
   const settings=url.pathname==='/account/security'
   const post=req.method==='POST'
   if(!settings && post!==!path.includes('generate-')) return deny()
-  if(post ? req.headers.get('Origin')!==env.ORIGIN||!json(req) : req.headers.get('X-XAuth')!=='1') return deny()
+  if(post ? req.headers.get('Origin')!==env.ORIGIN||!json(req) : req.headers.get(branding(env).uiHeader)!=='1') return deny()
   if(url.search) return deny()
   if(path==='passkey/generate-authenticate-options') return auth.handler(req)
   const body=post?await req.clone().json<Record<string,unknown>>().catch(()=>null):null

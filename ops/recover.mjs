@@ -37,7 +37,8 @@ if(import.meta.main){
     const [result]=JSON.parse(readFileSync(0,'utf8').replace(/^\uFEFF/,''))
     const key=execFileSync('pwsh.exe',['-NoProfile','-Command',String.raw`
       $ErrorActionPreference='Stop'
-      $p=Join-Path $env:LOCALAPPDATA 'XAuthRecovery\recovery.dpapi'
+      $dir=if ($env:XAUTH_RECOVERY_DIR) { $env:XAUTH_RECOVERY_DIR } else { Join-Path $env:LOCALAPPDATA 'XAuthRecovery' }
+      $p=Join-Path $dir 'recovery.dpapi'
       [Console]::OpenStandardOutput().Write([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($p),$null,'CurrentUser'))`])
     console.log(await inspect(result.results[0],key))
   }catch{console.error('Recovery rehearsal failed. Check key, backup and format.'); process.exitCode=1}

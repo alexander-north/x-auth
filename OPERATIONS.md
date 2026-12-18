@@ -24,6 +24,10 @@ npx wrangler deploy --config ops/wrangler.local.jsonc
 - The example limits are 20 interactive or 180 protocol requests per minute per connecting IP and action, per Cloudflare location. Throttling events are sampled. Limits are approximate. Review shared egress and namespace IDs before deploying. Body size is capped at 64 KiB.
 - For changes, apply forward migrations first, deploy the compatible Worker and verify private sign-in and denial. Keep a known-good Worker version for rollback. Rolling back code cannot undo a deletion.
 
+## Using an existing recovery key
+
+When moving an existing deployment, set `XAUTH_RECOVERY_DIR` in the operator's PowerShell session to the absolute directory containing the original `recovery.dpapi` file. Both key generation and recovery use that directory. The default remains `%LOCALAPPDATA%\XAuthRecovery`. Check that the original file exists before running `ops/key.ps1`, which creates a new key if the file is missing. Compare the public key with the existing maintenance binding, then rehearse recovery before deploying. Keep the original Windows profile and do not put key material in the repository or CI.
+
 ## Recovery rehearsal
 
 The first successful inventory of each UTC month is retained with the preceding eleven months. It includes profiles, provider links, selected registration fields, admission rules, grants and invitations. Sessions, secrets, signing keys, passkeys, tokens and consents are excluded. The archive shares the provider account and has a single-row plaintext budget of 1.2 MB. Plan separate disaster recovery and larger storage as needed.

@@ -3,7 +3,9 @@ import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import { createAuthClient } from "better-auth/client";
 
 
-const authClient = createAuthClient({ plugins: [oauthProviderClient(),passkeyClient()], fetchOptions:{headers:{"X-XAuth":"1"}} });
+const uiHeader = document.documentElement.dataset.uiHeader || "X-XAuth";
+const appName = document.documentElement.dataset.appName || "XAuth";
+const authClient = createAuthClient({ plugins: [oauthProviderClient(),passkeyClient()], fetchOptions:{headers:{[uiHeader]:"1"}} });
 
 function showStatus(element: HTMLElement | null, message: string, error = false): void {
   if (!element) return;
@@ -226,7 +228,7 @@ async function setupSecurity(session:string,email:string){
   const erase=document.querySelector<HTMLFormElement>('#erase-form')!
   const fail=()=>showStatus(status,'Could not finish. Sign in again with the same account and retry.',true)
   try{
-    const response=await fetch('/account/security',{headers:{'X-XAuth':'1'}})
+    const response=await fetch('/account/security',{headers:{[uiHeader]:'1'}})
     if(!response.ok) throw Error()
     const data=await response.json() as {session:string,proof:string|null,operator:boolean,protectedAccount:boolean,keys:{id:string,createdAt:string}[]}
     if(data.session!==session) throw Error()
@@ -250,7 +252,7 @@ async function setupSecurity(session:string,email:string){
       remove.disabled=!data.proof
       remove.textContent='Remove'
       remove.onclick=()=>{
-        if(confirm('Remove this passkey from XAuth?')) void run(()=>authClient.passkey.deletePasskey({id:key.id},{headers}))
+        if(confirm(`Remove this passkey from ${appName}?`)) void run(()=>authClient.passkey.deletePasskey({id:key.id},{headers}))
       }
       row.appendChild(remove)
       list.appendChild(row)
@@ -261,7 +263,7 @@ async function setupSecurity(session:string,email:string){
       e.preventDefault()
       const body=Object.fromEntries(new FormData(erase))
       if(body.email!==email) return showStatus(status,'Enter the exact email shown in your profile.',true)
-      if(!confirm('Permanently delete this XAuth account? This cannot be undone.')) return
+      if(!confirm(`Permanently delete this ${appName} account? This cannot be undone.`)) return
       try{
         const res=await fetch('/account/security',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)})
         if(!res.ok) throw Error()

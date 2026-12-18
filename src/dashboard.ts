@@ -13,7 +13,7 @@ const field=(name:string,value:string)=>`<input type="hidden" name="${name}" val
 const action=(label:string,op:string,id:string,target:string)=>`<form method="post">${field('client',id)}${field('target',target)}
   <button name="action" value="${op}">${label}</button></form>`
 
-export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false){
+export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth'){
   const query=new URL(request.url).searchParams
   const offset=Math.max(0,Math.min(1000000,parseInt(query.get('offset')||'0',10)||0))
   const [people,apps,links,events,jobs,summary]=await db.batch([
@@ -84,8 +84,8 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
   const audit=(events.results as unknown as EventRow[]).map(e=>`<tr><td>${time(e.at)}</td><td>${escape(e.event)} ${e.status??''}</td>
       <td>${escape(e.name)}</td><td>${escape(e.email)||escape(e.ref)}</td></tr>`).join('')
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-  <title>Operations · XAuth</title><style>${style}${readOnly?'form,#apps+p+section>details:last-child{display:none}':''}</style>
-  <header><nav><a href="/account">✦ XAuth</a><a href="#users">Users</a><a href="#apps">Applications</a><a href="#activity">Activity</a></nav></header>
+  <title>Operations · ${escape(appName)}</title><style>${style}${readOnly?'form,#apps+p+section>details:last-child{display:none}':''}</style>
+  <header><nav><a href="/account">✦ ${escape(appName)}</a><a href="#users">Users</a><a href="#apps">Applications</a><a href="#activity">Activity</a></nav></header>
   <main><h1>Operations</h1>${readOnly?'<p>Live demo · Read-only. Only Workspace and Analytics can request access.</p>':''}<section><div class="row">${[[counts.users,'Accounts'],[clients.length,'Apps'],[counts.issues,'Tokens issued · 24h'],[counts.errors,'Server errors · 15m']].map(([value,label])=>`<div class="metric">${value}<small>${label}</small></div>`).join('')}</div>
     <div class="jobs">${jobsView}</div><div class="${alerts.length?'warn':'ok'}">${alerts.join('<br>')||'No active alerts'} · <a href="/admin">Refresh</a></div></section>
   <h2 id="users">Users</h2><p>Public apps accept every signed-in user. Restricted access includes eligible invitations. App roles are managed by each application. Existing app sessions can continue after revocation.</p>
