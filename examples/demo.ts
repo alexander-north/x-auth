@@ -1,55 +1,44 @@
 import { authPaths, createAuthClient, type AuthEnvironment, type Session } from "@x-auth/client";
+import { appPage, escapeHtml, identity, timeLeft } from "./page.ts";
 
 interface DemoConfig {
   name: string;
   otherName: string;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+  /** Gives the second app its own color. */
+  second?: boolean;
 }
 
 type DemoEnvironment = AuthEnvironment & { OTHER_ORIGIN?: string };
+type Demo = DemoConfig & { otherOrigin: string };
 
-function page(demo: DemoConfig & {otherOrigin:string}, session: Session | undefined, interrupted = false): string {
-  const content = interrupted
-    ? `<p>Sign-in didn’t finish. No new session was started for this app.</p>
-      <p><a class="button" href="/">Return to ${escapeHtml(demo.name)}</a></p>
-      <p><a href="${authPaths.login}?prompt=login">Choose a Google account</a></p>`
-    : session
-    ? `<p>Signed in as <strong>${escapeHtml(session.name ?? session.email ?? session.sub)}</strong>.</p>
-      <p><a href="/me">View session</a></p>
-      <p><a href="${authPaths.login}?prompt=login">Choose a Google account</a></p>
-      <form method="post" action="${authPaths.logout}"><button>Sign out of ${demo.name}</button></form>`
-    : `<p><a class="button" href="${authPaths.login}">Sign in with x-auth</a></p>`;
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${demo.name} · x-auth</title>
-    <style>
-      body { background: #f5f6fa; color: #202639; font: 17px/1.6 system-ui, sans-serif; margin: 0; padding: 8vh 1.25rem; }
-      main { background: white; border: 1px solid #dfe2ec; border-radius: 18px; box-sizing: border-box; margin: 0 auto; max-width: 37rem; padding: 2rem; }
-      h1 { line-height: 1.1; margin: 0 0 1rem; }
-      a { color: #253d99; }
-      button, .button { background: #253d99; border: 0; border-radius: 8px; color: white; cursor: pointer; display: inline-block; font: inherit; padding: 0.5rem 1rem; text-decoration: none; }
-      nav { border-top: 1px solid #dfe2ec; margin-top: 1.75rem; padding-top: 1rem; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <h1>${demo.name}</h1>
-      ${content}
-      ${demo.otherOrigin ? `<nav><a href="${escapeHtml(demo.otherOrigin)}">Open ${escapeHtml(demo.otherName)}</a></nav>` : ""}
-    </main>
-  </body>
-</html>`;
+const brand = "XAuth example";
+const switchAccount = `<a href="${authPaths.login}?prompt=login">Use a different Google account</a>`;
+
+function homePage(demo: Demo, session: Session | undefined): string {
+  const name = escapeHtml(demo.name), other = escapeHtml(demo.otherName);
+  const openOther = (style: string) => demo.otherOrigin
+    ? `<a class="button${style}" href="${escapeHtml(demo.otherOrigin)}/">Open ${other}</a>` : "";
+  const body = session
+    ? `${identity(session)}
+<p>This ${name} session ends in ${timeLeft(session.expiresAt)}.${demo.otherOrigin ? ` ${other} keeps its own session, so signing out here won’t sign you out there.` : ""}</p>
+<div class="actions">${openOther(" primary")}
+<form method="post" action="${authPaths.logout}"><button class="button">Sign out of ${name}</button></form></div>
+<div class="links">${switchAccount}<a href="/me">View session data</a></div>`
+    : `<p>This example app uses XAuth for sign-in and keeps its own session.</p>
+<div class="actions"><a class="button primary" href="${authPaths.login}">Sign in with XAuth</a>${openOther("")}</div>
+${demo.otherOrigin ? `<div class="steps"><h2>Try single sign-on</h2><ol>
+<li>Sign in to ${name}.</li>
+<li>Open ${other} and choose Sign in. It reuses your XAuth sign-in, though you may need to approve access.</li>
+<li>Sign out of one app. The other stays signed in.</li></ol></div>` : ""}`;
+  return appPage({ app: demo.name, brand, second: demo.second, signedIn: !!session, body,
+    heading: `${session ? "You’re signed in" : "Sign in"} to ${demo.name}` });
+}
+
+function interruptedPage(demo: Demo): string {
+  return appPage({ app: demo.name, brand, second: demo.second, heading: "Sign-in didn’t finish",
+    body: `<p>You may have canceled, declined access or waited too long. If you were already signed in to ${escapeHtml(demo.name)}, you still are.</p>
+<div class="actions"><a class="button primary" href="${authPaths.login}">Try again</a><a class="button" href="/">Return to ${escapeHtml(demo.name)}</a></div>
+<div class="links">${switchAccount}</div>` });
 }
 
 export function createDemo(config: DemoConfig) {
@@ -74,7 +63,7 @@ export function createDemo(config: DemoConfig) {
           if (authResponse.status === 400 && new URL(request.url).pathname === authPaths.callback) {
             headers.set("Content-Type", "text/html; charset=utf-8");
             headers.set("Referrer-Policy", "no-referrer");
-            const interrupted = new Response(page(demo, undefined, true), authResponse);
+            const interrupted = new Response(interruptedPage(demo), authResponse);
             headers.forEach((value, name) => interrupted.headers.set(name, value));
             return interrupted;
           }
@@ -86,7 +75,9 @@ export function createDemo(config: DemoConfig) {
           return new Response("Invalid request origin.", { status: 400, headers });
         }
         if (url.pathname !== "/" && url.pathname !== "/me") {
-          return new Response("Page not found.", { status: 404, headers });
+          headers.set("Content-Type", "text/html; charset=utf-8");
+          return new Response(appPage({ app: demo.name, brand, second: demo.second, heading: "Page not found",
+            body: `<div class="actions"><a class="button primary" href="/">Return to ${escapeHtml(demo.name)}</a></div>` }), { status: 404, headers });
         }
         if (request.method !== "GET") {
           headers.set("Allow", "GET");
@@ -99,7 +90,7 @@ export function createDemo(config: DemoConfig) {
         }
 
         headers.set("Content-Type", "text/html; charset=utf-8");
-        return new Response(page(demo, session), { headers });
+        return new Response(homePage(demo, session), { headers });
       } catch {
         return new Response("The app could not handle this request.", { status: 500, headers });
       }

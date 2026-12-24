@@ -1,6 +1,6 @@
-# x-auth TypeScript client
+# XAuth TypeScript client
 
-`@x-auth/client` is a Fetch API relying-party client for Workers and other runtimes with Web Crypto. The workspace package is bundled with each app. Use this source tree or vendor the reviewed client source and its pinned dependencies. No package registry installation is required for the demos.
+`@x-auth/client` is a Fetch API relying-party client for Workers and other runtimes with Web Crypto. The workspace package is bundled with each app. Use this source tree or vendor the reviewed client source and its pinned dependencies. The package isn't published to npm.
 
 Register a confidential OIDC client with the exact redirect URI `<APP_ORIGIN>/auth/callback` and scopes `openid profile email`. Where an existing login owns that path, register `<APP_ORIGIN>/api/xauth/callback` and pass `{ basePath: "/api/xauth" }`. Use the returned client's `paths.login`, `paths.callback` and `paths.logout` to route requests. The exported `authPaths` retains the defaults.
 

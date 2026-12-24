@@ -35,9 +35,9 @@ sequenceDiagram
 
 A second app can reuse the central session through a redirect. No shared parent domain is required. XAuth uses [Better Auth](https://www.better-auth.com/) for the provider, Google sign-in and passkeys. The [client](packages/client/README.md) uses [oauth4webapi](https://github.com/panva/oauth4webapi). Applications can also use their own OIDC library.
 
-## Try it locally
+## Test it locally
 
-Use Node.js 24 and npm. From a fresh checkout, run the following commands. The tests use synthetic identities and disposable databases. The smoke test runs the built issuer under workerd with local bindings. It prepares a Google redirect without contacting Google.
+You need Node.js 24 and npm. These commands install the dependencies, run the tests and check a production build. They use made-up identities and temporary local databases. The last one starts the built issuer on your computer and checks that it prepares a Google redirect, without contacting Google.
 
 ```sh
 npm ci --ignore-scripts
@@ -48,7 +48,7 @@ npx wrangler deploy --dry-run --outdir .wrangler/smoke
 node scripts/smoke.mjs
 ```
 
-No live credentials are needed for these checks. The sample hosts are reserved example domains. A real browser sign-in requires your own HTTPS deployment and Google client.
+None of this needs credentials. To sign in from a browser, you need your own HTTPS deployment and Google client.
 
 ## Host an issuer
 
@@ -80,7 +80,7 @@ WHERE a.providerId = 'google' AND u.emailVerified = 1
 ```
 
 8. After confirming a single match, set `ADMIN_USER_ID` using `npx wrangler secret put ADMIN_USER_ID --config wrangler.local.jsonc`. Open `/admin` to register your first application. The dashboard is unavailable until the verified operator is configured.
-9. Set up [maintenance and recovery](OPERATIONS.md) before relying on scheduled cleanup or backups. Test sign-in with the [two demos](examples/README.md) or [integrate an existing application](INTEGRATION.md).
+9. Set up [maintenance and recovery](OPERATIONS.md) before relying on scheduled cleanup or backups. Test sign-in with the [two example apps](examples/README.md) or [integrate an existing application](INTEGRATION.md).
 
 ## Using a shared source tree
 
@@ -95,12 +95,12 @@ Keep each deployment's local configuration and credentials outside version contr
 
 | Mode | Who can sign in |
 | --- | --- |
-| Private | Explicitly granted subjects |
-| Invite | Explicit grants and verified email invitations bound on first claim |
-| Request | Explicit grants, with other users queued for review |
-| Public | Any signed-in identity |
+| Private | Accounts you have granted access |
+| Invite | Granted accounts, plus email addresses you invite. An invitation belongs to the first verified account that claims it |
+| Request | Granted accounts. Anyone else is added to a list for you to review |
+| Public | Anyone who signs in |
 
-Invitations are database entries. The issuer sends no email. App roles, tenant isolation, billing and account linking belong in the app. Use the exact issuer and subject together. A user may have several independent Google identities.
+XAuth doesn't email invitations, so let people know yourself. App roles, tenant isolation, billing and account linking belong in the app. Identify an account by its exact issuer and subject together. A person may have several independent Google identities.
 
 Each Google sign-in refreshes the stored email and verification status. The subject never changes. If Google confirms that an address now belongs to a different Google account, the previous holder loses that address, their issuer sessions and any unclaimed invitation to it. They keep their subject, grants and claimed invitations, and must sign in with Google again.
 

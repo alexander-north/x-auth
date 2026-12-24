@@ -31,7 +31,8 @@ function highlight(){
     all('aside a').forEach(a=>a.classList.toggle('current',a.hash==='#'+id))
   }
   if(find('#demo')){
-    const inDemo=find('#demo').getBoundingClientRect().top<innerHeight*.4
+    const {top,bottom}=find('#demo').getBoundingClientRect()
+    const inDemo=top<innerHeight*.4&&bottom>innerHeight*.4
     all('#links a').forEach(a=>a.classList.toggle('current',inDemo?a.hash==='#demo':a.getAttribute('href')==='/'))
     find('#links a[aria-current]')?.removeAttribute('aria-current')
   }
@@ -52,7 +53,7 @@ function initDemo(){
     log.scrollTop=log.scrollHeight
   }
   function render(){
-    find('#identity').textContent=demo.active()?'Jamie Doe · SSO active':'No active SSO session'
+    find('#identity').textContent=demo.active()?'Signed in as Jamie Doe':'Not signed in'
     find('#end').hidden=!demo.active()
     for(const el of all('.app')){
       const active=demo.signedIn(el.dataset.app)
@@ -60,7 +61,7 @@ function initDemo(){
       el.querySelector('.status').textContent=active?'Jamie Doe':'Signed out'
       const button=el.querySelector('button')
       button.textContent=active?'Sign out':'Sign in'
-      button.setAttribute('aria-label',button.textContent+' · '+apps[el.dataset.app])
+      button.setAttribute('aria-label',button.textContent+(active?' of ':' to ')+apps[el.dataset.app])
     }
   }
   function reset(){
@@ -74,9 +75,9 @@ function initDemo(){
     phase=step
     const login=phase==='login'
     find('#request').textContent=login?'Sign in to XAuth':'Allow '+apps[pending]+'?'
-    find('#explain').textContent=login?'Use this sample account to start a shared sign-in. No personal information is needed.':
-      'Share your demo identity, name and email with '+apps[pending]+'. You can deny access without ending your XAuth session.'
-    approve.textContent=login?'Use demo account':'Allow access'
+    find('#explain').textContent=login?'Use this made-up account. It stays in this tab.':
+      apps[pending]+' will see this name, email and account ID. If you deny access, you stay signed in to XAuth.'
+    approve.textContent=login?'Continue as Jamie':'Allow access'
     cancel.textContent=login?'Cancel':'Deny'
     if(!dialog.open)dialog.showModal()
     approve.focus()
@@ -89,13 +90,13 @@ function initDemo(){
     try{
       await current.open(app,granted)
       if(demo!==current)return
-      note('PKCE and identity signature verified.')
-      note(apps[app]+' created its own encrypted session.')
+      note(apps[app]+' verified the PKCE exchange and signed identity.')
+      note(apps[app]+' started its own encrypted session.')
       const other=app==='a'?'b':'a'
-      if(!current.signedIn(other))note('Try '+apps[other]+' with the same sign-in.')
-      else note('Both apps are active. Sign out of either one.')
+      if(!current.signedIn(other))note('Now sign in to '+apps[other]+'.')
+      else note('You’re signed in to both. Sign out of either one.')
     }catch{
-      note('Could not start a session. Try a browser with Web Crypto enabled.')
+      note('This browser couldn’t run the simulation. Try a current version of Chrome, Edge, Firefox or Safari.')
     }finally{
       buttons.forEach(b=>b.disabled=false)
       render()
@@ -103,7 +104,7 @@ function initDemo(){
   }
   function consent(){
     if(demo.needsConsent(pending))ask('consent')
-    else {note('Reused the earlier approval.');void finish(false)}
+    else {note('Access was already approved.');void finish(false)}
   }
   for(const button of all('[data-action]'))button.onclick=()=>{
     pending=button.dataset.action
@@ -116,7 +117,7 @@ function initDemo(){
     }
     note(apps[pending]+' requested sign-in.')
     if(!demo.active())ask('login')
-    else {note('Reused the XAuth session. No new login needed.');consent()}
+    else {note('XAuth recognized Jamie. No new login needed.');consent()}
   }
   approve.onclick=()=>{
     if(phase==='login'){
@@ -132,7 +133,7 @@ function initDemo(){
   }
   find('#end').onclick=()=>{
     demo.end()
-    note('SSO ended. Existing app sessions are unchanged.')
+    note('Jamie signed out of XAuth. Open app sessions are unchanged.')
     render()
   }
   find('#reset').onclick=reset
