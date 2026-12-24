@@ -2,6 +2,7 @@ import {passkey} from '@better-auth/passkey'
 import {betterAuth} from 'better-auth'
 import {APIError} from 'better-auth/api'
 import {admit} from './admission.ts'
+import {googleConfirmed,isBlocked,reconcileEmail} from './accounts.ts'
 import {jwt} from 'better-auth/plugins'
 import {oauthProvider} from '@better-auth/oauth-provider'
 import {branding, type Branding} from './branding.ts'
@@ -22,7 +23,8 @@ export const scopes = ['openid', 'email', 'profile']
 async function identityOnly() {
   return {data:{
     accessToken:null, refreshToken:null, idToken:null,
-    accessTokenExpiresAt:null, refreshTokenExpiresAt:null
+    accessTokenExpiresAt:null, refreshTokenExpiresAt:null,
+    updatedAt:new Date()
   }}
 }
 
@@ -42,14 +44,24 @@ export function createAuth(env: Settings, database: D1Database, admin = false) {
         if(env.DEMO_MODE && env.DEMO_MODE!=='public' &&
             !(env.DEMO_MODE==='setup' && user.emailVerified && user.email.toLowerCase()===env.SUPPORT_EMAIL?.toLowerCase()))
           return false
+      }}},
+      session:{create:{before:async (session,ctx)=>{
+        if(await isBlocked(database,session.userId))
+          throw new APIError('FORBIDDEN',{code:'ACCOUNT_BLOCKED',message:'This account is blocked.'})
+        if(ctx?.path==='/passkey/verify-authentication' && !await googleConfirmed(database,session.userId))
+          throw new APIError('FORBIDDEN',{code:'GOOGLE_SIGN_IN_REQUIRED',message:'Sign in with Google to continue.'})
       }}}
     },
     socialProviders: {google: {
       clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET,
       disableDefaultScope: true, scope: scopes, includeGrantedScopes:false,
       prompt:'select_account',
+      // Email and verification follow Google on every sign-in. The subject never changes.
+      overrideUserInfoOnSignIn:true,
+      mapProfileToUser:async profile=>{ await reconcileEmail(database,profile); return {} },
     }},
-    session: env.DEMO_MODE ? {expiresIn:1800,disableSessionRefresh:true} : {expiresIn: 7*86400, updateAge:86400},
+    // Sessions end on schedule. Activity never extends them.
+    session: {expiresIn:env.DEMO_MODE?1800:7*86400,disableSessionRefresh:true},
     plugins: [
       passkey({
         rpID:new URL(env.ORIGIN).hostname, rpName:env.DEMO_MODE?'XAuth Live Demo':name, origin:env.ORIGIN,
@@ -66,7 +78,7 @@ export function createAuth(env: Settings, database: D1Database, admin = false) {
         customTokenResponseFields: async ({grantType,user,scopes,verificationValue}) => {
           const clientId=verificationValue?.query.client_id
           if(grantType!=='authorization_code' || !user || !clientId || !scopes.includes('openid')
-            || !await admit(database,clientId,user)){
+            || await isBlocked(database,user.id) || !await admit(database,clientId,user)){
             throw new APIError('BAD_REQUEST',{error:'invalid_grant'})
           }
           return {}

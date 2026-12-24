@@ -1,6 +1,5 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Miniflare} from 'miniflare'
 import {readFileSync} from 'node:fs'
 import {createAuthClient} from '../packages/client/src/index.ts'
 import {admit,setAccessModel,revokeAccess,listPendingRequests} from '../src/admission.ts'
@@ -9,9 +8,8 @@ import {createAuth} from '../src/auth.ts'
 import {createHash,randomBytes} from 'node:crypto'
 import worker from '../src/index.ts'
 import demo from '../examples/app-a/src/index.ts'
+import {ORIGIN,env,fixture} from './fixture.mjs'
 
-const ORIGIN='https://auth.example.com'
-const env={ORIGIN,SUPPORT_EMAIL:'support@example.com',GOOGLE_CLIENT_ID:'example',GOOGLE_CLIENT_SECRET:'example',BETTER_AUTH_SECRET:randomBytes(48).toString('hex')}
 test('worker denies unregistered surfaces and rejects unexpected hosts', async()=>{
   const request=(url)=>worker.fetch(new Request(url),{...env,DB:{}})
   assert.equal((await request(ORIGIN+'/api/auth/oauth2/register')).status,404)
@@ -56,28 +54,6 @@ test('brand and privacy information is publicly accessible without initiating si
   assert.doesNotMatch(await invalid.text(),/mailto:|unsafe"/)
   assert.match(await read('/terms'),/Terms/)
 })
-
-async function fixture(t){
-  const mf=new Miniflare({cf:false,workers:[{config:{
-    name:'issuer',compatibilityDate:'2026-04-01',
-    manifest:{mainModule:'fixture.mjs',modules:{'fixture.mjs':{type:'esm',contents:'export default {}'}}},
-    env:{DB:{type:'d1',id:'DB'}}
-  }}]})
-  t.after(()=>mf.dispose())
-  const db=await mf.getD1Database('DB')
-  for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations']){
-    const sql=readFileSync(new URL('../migrations/'+file+'.sql',import.meta.url),'utf8')
-    await db.batch(sql.split(file==='0004_operations'?/;\r?\n(?=CREATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
-  }
-  // Passwords are enabled on this disposable test instance solely to create a test session.
-  const auth=betterAuth({...createAuth(env,db,true).options,emailAndPassword:{enabled:true}})
-  const endpoint=ORIGIN+'/api/auth'
-  const resp=await auth.api.signUpEmail({body:{email:'fixture@example.com',password:randomBytes(20).toString('hex'),name:'Test'},asResponse:true})
-  assert.equal(resp.status,200)
-  const headers={cookie:resp.headers.getSetCookie().map(v=>v.split(';')[0]).join('; '),origin:ORIGIN}
-  const {user}=await resp.json()
-  return {auth,db,headers,endpoint,user}
-}
 
 for(const requestedScope of ['openid email profile','openid']){
 test('provider issues and exchanges a PKCE code once for '+requestedScope,async t=>{
@@ -269,7 +245,8 @@ test('Worker and SDK enforce operator registration, signed consent and admission
     assert.doesNotMatch(rejected.headers.get('set-cookie'),/__Host-x-auth-session/)
     assert.equal(denial.error,'invalid_grant')
     assert.ok(!('id_token' in denial || 'access_token' in denial || 'refresh_token' in denial))
-    assert.equal(await count(),before)
+    // Withdrawing access removed this app's token, and the refused exchange issued none.
+    assert.equal(await count(),before-1)
   }
   assert.deepEqual((await listPendingRequests(db,client_id)).map(row=>row.subject),[user.id])
   assert.equal((await session()).sub,user.id)
@@ -283,7 +260,7 @@ test('Worker and SDK enforce operator registration, signed consent and admission
   assert.equal((await operate('mode','public',client_id)).status,303)
   const publicFlow=await start()
   assert.equal((await publicFlow.finish(publicFlow.url)).status,303)
-  assert.equal(await count(),before+2)
+  assert.equal(await count(),before)
   const logout=await send(endpoint+'/sign-out',{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'})
   assert.equal(logout.status,200)
   assert.equal((await (await send(endpoint+'/get-session',{headers})).json()),null)
@@ -322,7 +299,7 @@ test('Google account bindings persist without upstream tokens on create and upda
   await check()
 })
 import {generateKeyPairSync,sign} from 'node:crypto'
-import {maintain} from '../ops/maintenance.ts'
+import {maintain,inventory,seal} from '../ops/maintenance.ts'
 import {inspect} from '../ops/recover.mjs'
 
 async function googleFixture(t){
@@ -411,6 +388,17 @@ test('verified Google identity can register, use and remove a user-verified pass
     assert.equal(res.status,200)
     assert.doesNotMatch(await res.text(),/token|ipAddress/)
   }
+  // A passkey alone stops working once Google has not confirmed the account for 30 days.
+  const confirm=age=>db.prepare('UPDATE account SET updatedAt=?').bind(new Date(Date.now()-age*86400000).toISOString()).run()
+  const sessions=()=>db.prepare('SELECT count(*) n FROM session').first('n')
+  await confirm(31)
+  const before=await sessions(), expired=await (await login('05','00000003'))()
+  assert.equal(expired.status,403)
+  assert.equal((await expired.json()).code,'GOOGLE_SIGN_IN_REQUIRED')
+  assert.doesNotMatch(expired.headers.get('set-cookie')??'',/session_token/)
+  assert.equal(await sessions(),before)
+  await confirm(29)
+  assert.equal((await (await login('05','00000004'))()).status,200)
   assert.equal((await send(base+'delete-passkey',{id:key.id},proof)).status,200)
   assert.equal(await db.prepare('SELECT 1 FROM passkey').first(),null)
 })
@@ -470,15 +458,22 @@ test('maintenance retries safely, expires records, keeps 12 months and authentic
   await db.batch([db.prepare("INSERT INTO audit(event,at) VALUES('old',1)"),
     db.prepare("INSERT INTO oauthClientAssertion VALUES('old','2000-01-01T00:00:00.000Z')"),
     db.prepare("INSERT INTO snapshots(month,payload) VALUES('2020-01','expired')")])
+  await db.prepare('INSERT INTO blocked_accounts(subject) VALUES(?)').bind(user.id).run()
   await assert.rejects(()=>maintain({...config,PUBLIC_KEY:'invalid'},now))
   assert.ok(await db.prepare("SELECT failed FROM operations WHERE job='backup'").first('failed'))
   await maintain(config,now)
-  await db.prepare("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<501) INSERT INTO audit(event,at) SELECT 'old',1 FROM n").run()
+  await db.prepare("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5001) INSERT INTO audit(event,at) SELECT 'old',1 FROM n").run()
   await maintain(config,now)
   assert.equal(await db.prepare("SELECT backlog FROM operations WHERE job='cleanup'").first('backlog'),1)
   const record=await db.prepare('SELECT * FROM snapshots').first()
   assert.equal(record.payload.includes(user.email),false)
-  assert.equal((await inspect(record,pk)).counts.user,1)
+  const {counts}=await inspect(record,pk)
+  assert.deepEqual([counts.user,counts.blocked_accounts],[1,1])
+  // Inventories written before accounts could be blocked must stay readable.
+  const {blocked_accounts,...older}=Object.fromEntries(Object.keys(inventory).map(name=>[name,[]]))
+  const legacy=await inspect({month:'2026-01',payload:await seal(older,'2026-01',config.PUBLIC_KEY)},pk)
+  assert.equal(legacy.counts.blocked_accounts,0)
+  await assert.rejects(async()=>inspect({month:'2026-01',payload:await seal({...older,user:undefined},'2026-01',config.PUBLIC_KEY)},pk))
   await assert.rejects(()=>inspect({...record,month:'2020-02'},pk))
   await maintain(config,now)
   assert.equal(await db.prepare("SELECT backlog FROM operations WHERE job='cleanup'").first('backlog'),0)

@@ -12,7 +12,8 @@ import {
   setAccessModel,
 } from '../src/admission.ts';
 
-const schema = readFileSync(new URL('../migrations/0002_admission.sql', import.meta.url), 'utf8');
+const schema = ['0001_identity', '0002_admission']
+  .map((name) => readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8')).join('\n');
 const alice = { id: 'alice-123', email: 'alice@example.com', emailVerified: true };
 const bob = { id: 'bob-456', email: 'bob@example.com', emailVerified: true };
 

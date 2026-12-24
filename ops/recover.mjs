@@ -19,11 +19,14 @@ export async function inspect({month,payload},pkcs8){
       db.exec('CREATE TABLE '+table+' ('+cols+')')
       const names=cols.split(',')
       const stmt=db.prepare('INSERT INTO '+table+' VALUES ('+names.map(()=>'?').join(',')+')')
-      for(const row of data[table]) stmt.run(...names.map(k=>row[k]))
+      // Snapshots written before migration 0005 have no list of blocked accounts.
+      const rows=data[table]??(table==='blocked_accounts'?[]:undefined)
+      for(const row of rows) stmt.run(...names.map(k=>row[k]))
       counts[table]=db.prepare('SELECT count(*) n FROM '+table).get().n
     }
     for(const [table,col,ref,id] of [
       ['oauthClient','userId','user','id'],['app_email_invites','subject','user','id'],
+      ['blocked_accounts','subject','user','id'],
       ['account','userId','user','id'],['app_subject_grants','subject','user','id'],
       ['app_access_models','client_id','oauthClient','clientId'],
       ['app_subject_grants','client_id','app_access_models','client_id'],

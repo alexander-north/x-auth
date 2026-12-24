@@ -122,7 +122,7 @@ function pageContent({demo, workspace:host}: PageOptions, name: string, short: s
         <section class="account-section">
           <a href="/admin" id="operator-link" hidden>Open operator dashboard</a>
           <h2>Passkeys</h2>
-          <p>Use your device lock to sign in. You can always use Google with this account.</p>
+          <p>Use your device lock to sign in. You can always use Google with this account. Google sign-in is needed at least once every 30 days.</p>
           <ul id="keys" class="session-list"></ul>
           <button class="button secondary" id="add-key" disabled>Add a passkey</button>
           <p id="fresh" hidden><a href="/login">Sign in again</a> to change security settings within five minutes.</p>

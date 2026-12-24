@@ -20,9 +20,23 @@ npx wrangler deploy --config ops/wrangler.local.jsonc
 - The dashboard reports server errors, repeated failures, sampled throttling, failed maintenance, cleanup backlogs, a missing current monthly snapshot and a stale cleanup heartbeat. Refresh for current status. No alerts are sent externally. A complete outage can make the dashboard unavailable.
 - `/health` checks the Worker configuration and a database read. Check the external identity provider and a real application separately.
 - Audit entries use a fixed event vocabulary and can include a subject, client, status, timestamp or opaque failure reference. The dashboard looks up names at read time. Avoid HTTP logging of credentials, callback URLs, IP addresses and request bodies.
-- Cleanup removes at most 500 expired records per table per run. This covers sessions, tokens, verification records and client assertions. Audit entries and revoked invitations expire after 30 days, pending requests after 90 days. Recheck a backlog after the next run.
-- The example limits are 20 interactive or 180 protocol requests per minute per connecting IP and action, per Cloudflare location. Throttling events are sampled. Limits are approximate. Review shared egress and namespace IDs before deploying. Body size is capped at 64 KiB.
+- Cleanup removes at most 5,000 expired records per table per run. This covers sessions, tokens, verification records and client assertions. Audit entries and revoked invitations expire after 30 days, pending requests after 90 days. Recheck a backlog after the next run.
+- The example limits are 20 interactive or 180 protocol requests per minute per client and action, per Cloudflare location. An IPv4 address or an IPv6 /64 network counts as one client. Request entries in the audit log are sampled per client and event at the `AUDIT_LIMIT` rate, so treat their counts as a minimum. Sign-ins, issued tokens and access changes are recorded in the database and never sampled. Limits are approximate. They do not stop a flood spread over many networks. Add Cloudflare rate limiting or WAF rules on the issuer hostname for that. Review shared egress and namespace IDs before deploying. Body size is capped at 64 KiB.
 - For changes, apply forward migrations first, deploy the compatible Worker and verify private sign-in and denial. Keep a known-good Worker version for rollback. Rolling back code cannot undo a deletion.
+
+## Upgrading to account controls
+
+Migration `0005_account_controls` adds blocked accounts. Apply it before deploying either Worker. Sign-in, the dashboard and `/health` fail without the new table. The previous Worker version runs on the upgraded database, so it remains available for rollback. It does not offer the new controls, but the database continues to refuse sessions and tokens for blocked accounts.
+
+After the upgrade, passkey users who have not signed in with Google for 30 days are asked to do so once. Existing sessions keep their current expiry. Operators need a sign-in within the last 15 minutes to make changes.
+
+## Responding to a compromised account
+
+1. Sign in again, open `/admin` and choose **Block account**. This ends issuer sessions and access tokens and refuses Google, passkeys and pending authorization codes.
+2. End the sessions in each application. Local app sessions continue until they expire or the app revokes them.
+3. Once the person has recovered their Google account, choose **Remove passkeys** if a device may be compromised, then **Unblock account**. Grants and invitations are unchanged by blocking, so review them first.
+
+The dashboard cannot block the operator's own account. Remove or replace `ADMIN_USER_ID` using Wrangler if that account is compromised.
 
 ## Using an existing recovery key
 
@@ -30,7 +44,7 @@ When moving an existing deployment, set `XAUTH_RECOVERY_DIR` in the operator's P
 
 ## Recovery rehearsal
 
-The first successful inventory of each UTC month is retained with the preceding eleven months. It includes profiles, provider links, selected registration fields, admission rules, grants and invitations. Sessions, secrets, signing keys, passkeys, tokens and consents are excluded. The archive shares the provider account and has a single-row plaintext budget of 1.2 MB. Plan separate disaster recovery and larger storage as needed.
+The first successful inventory of each UTC month is retained with the preceding eleven months. It includes profiles, provider links, selected registration fields, admission rules, grants, invitations and blocked accounts. Sessions, secrets, signing keys, passkeys, tokens and consents are excluded. The archive shares the provider account and has a single-row plaintext budget of 1.2 MB. Plan separate disaster recovery and larger storage as needed.
 
 Run the following in PowerShell 7 under the recovery owner's Windows profile.
 

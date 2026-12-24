@@ -73,7 +73,7 @@ async function route(request:Request,env:Env) {
   if(!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.DB || !(env.BETTER_AUTH_SECRET?.length>=32))
     return new Response('Service unavailable',{status:503})
   if(path==='/health'){
-    await env.DB.prepare('SELECT 1 FROM operations LIMIT 1').first()
+    await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts LIMIT 1').first()
     return Response.json({ok:true})
   }
   const auth=createAuth(env,env.DB)
@@ -117,7 +117,7 @@ async function route(request:Request,env:Env) {
     const {user}=session
     if(path==='/admin'){
       if(!user.emailVerified || !env.ADMIN_USER_ID || user.id!==env.ADMIN_USER_ID) return forbidden()
-      return admin(request,env)
+      return admin(request,env,session.session.createdAt)
     }
     const params=url.searchParams
     const signed=new Set(['sig','ba_param',...params.getAll('ba_param')])
@@ -170,6 +170,7 @@ export default {
     // Native same-origin form POSTs need Origin for the admin CSRF check.
     out.headers.set('Referrer-Policy',new URL(request.url).pathname==='/admin'?'same-origin':'no-referrer')
     out.headers.set('X-Content-Type-Options','nosniff')
+    out.headers.set('Strict-Transport-Security','max-age=31536000')
     out.headers.set('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'")
     return out
   }

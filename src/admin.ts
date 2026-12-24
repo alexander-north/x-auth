@@ -1,14 +1,20 @@
 import {branding} from './branding.ts'
 import {dashboard} from './dashboard.ts'
 import {createAuth, type Settings} from './auth.ts'
+import {endSessions,blockAccount,unblockAccount,removePasskeys} from './accounts.ts'
 import {setAccessModel, grantAccess, revokeAccess, inviteAccess, revokeInvite, type AccessModel} from './admission.ts'
 
+// A stolen or forgotten operator session can read the dashboard but cannot change anything.
+export const operatorWindowMs=15*60000
+const accountActions={sessions:endSessions,block:blockAccount,unblock:unblockAccount,passkeys:removePasskeys}
 const models:AccessModel[]=['private','public','invite','request']
-export async function admin(request:Request, env:Settings & {DB:D1Database}) {
+export async function admin(request:Request, env:Settings & {DB:D1Database}, signedInAt:Date) {
   // Caller has already checked session subject. Never serve this privileged instance's HTTP handler.
   const db=env.DB
+  const fresh=Date.now()-signedInAt.getTime()<operatorWindowMs
   if(request.method==='POST') {
     if(request.headers.get('Origin')!==env.ORIGIN) return new Response(null,{status:403})
+    if(!fresh) return new Response('Nothing was changed. Sign in again, then reopen the dashboard.',{status:403})
     if(request.headers.get('content-type')?.split(';')[0]!=='application/x-www-form-urlencoded')
       return new Response(null,{status:415})
     const input=await request.formData()
@@ -38,12 +44,9 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}) {
       await setAccessModel(db,client.client_id,model)
       return Response.json({client_id:client.client_id,client_secret:client.client_secret})
     }
-    if(action==='sessions'){
+    if(Object.hasOwn(accountActions,action)){
       if(!target||target===env.ADMIN_USER_ID) return invalid()
-      await db.batch([
-        db.prepare("INSERT INTO audit(event,subject) SELECT 'operator.endSessions',id FROM user WHERE id=?").bind(target),
-        db.prepare('DELETE FROM session WHERE userId=?').bind(target)
-      ])
+      await accountActions[action as keyof typeof accountActions](db,target)
       return Response.redirect(env.ORIGIN+'/admin#users',303)
     }
     if(!id || !target || target.length>320) return invalid()
@@ -64,5 +67,5 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}) {
     else return invalid()
     return Response.redirect(env.ORIGIN+'/admin',303)
   }
-  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name)
+  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name,!fresh)
 }
