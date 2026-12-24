@@ -1,8 +1,8 @@
 import { build } from 'esbuild'
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { hero } from './hero.mjs'
-import { docs, architecture } from './guides.mjs'
+import { docs, architecture, systemMap } from './guides.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 mkdirSync('dist',{recursive:true})
 cpSync('public','dist',{recursive:true})
@@ -14,6 +14,9 @@ for (const [pkg,name] of [['@fontsource-variable/inter','inter-latin-wght-normal
 await build({absWorkingDir:process.cwd(),entryPoints:['main.js'],bundle:true,format:'esm',minify:true,outfile:'dist/site.js'})
 writeFileSync('dist/network.svg',hero)
 const repo='https://github.com/alexander-north/x-auth'
+const origin='https://xauth.xandernorth.com'
+const {version}=JSON.parse(readFileSync('../package.json','utf8'))
+const release='v'+version.split('-')[0].replace(/\.0$/,'')+(version.includes('-rc')?' release candidate':'')
 const icons={
   arrow:'<path d="M4 12h16m-6-6 6 6-6 6"/>',
   up:'<path d="M6 18 18 6M6 6h12v12"/>',
@@ -32,12 +35,15 @@ const icons={
 const icon=k=>`<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[k]}</svg>`
 const logo=`<a href="/" class="logo"><svg viewBox="4 6 32 28" width="40" height="36" aria-hidden="true"><path fill="#294ef3" d="M6 8h9l19 24h-9zM24 8h10l-10 12-5-6zM6 32l10-12 5 6-5 6z"/></svg>XAuth</a>`
 const links=[['/','Overview'],['/docs/','Documentation'],['/architecture/','Architecture'],['/#demo','Demo']]
-function shell(path,title,content){
+function shell(path,title,description,content){
   const nav=links.map(([href,label])=>`<a href="${href}" ${path===href?'aria-current="page"':''}>${label}</a>`).join('')
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title} · XAuth</title>
-<meta name="description" content="Self-hosted single sign-on for independent apps. Explore XAuth, try cross-domain sign-in and deploy your own OpenID Connect issuer on Cloudflare Workers and D1.">
+<title>${path==='/'?'XAuth · '+title:title+' · XAuth'}</title>
+<meta name="description" content="${description}">
+${path==='404'?'<meta name="robots" content="noindex">':`<link rel="canonical" href="${origin+path}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="XAuth"><meta property="og:url" content="${origin+path}">
+<meta property="og:title" content="${path==='/'?'XAuth · '+title:title+' · XAuth'}"><meta property="og:description" content="${description}">`}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link href="/style.css" rel="stylesheet"><link href="/guide.css" rel="stylesheet"><script type="module" src="/site.js"></script></head>
@@ -51,15 +57,16 @@ function shell(path,title,content){
 <a href="${repo}/blob/main/SECURITY.md">Security</a><a href="${repo}/blob/main/CONTRIBUTING.md">Contributing</a>
 <a href="${repo}">GitHub ${icon('up')}</a></div></footer></body></html>`
 }
-const visual=`<img width="620" height="486" fetchpriority="high" src="/network.svg" alt="An XAuth hub connects applications, credentials and storage.">`
+const visual=`<img width="620" height="486" fetchpriority="high" src="/network.svg" alt="XAuth at the center of a network, linked to an app, a key, a database and a stack of services.">`
 const cloud=`<svg aria-hidden="true" viewBox="0 0 48 24" width="46"><path d="M1 20a6 6 0 0 1 6-7 6 6 0 0 1 8-7 12 12 0 0 1 22 6l-3 3-21 1 17 1-2 4H2Z" fill="#f48120"/><path d="m32 21 2-4 9-1-7-1 2-4c6 0 10 4 9 10Z" fill="#fcad38"/></svg>`
 const google=`<svg aria-hidden="true" width="22" viewBox="0 0 24 24"><path fill="#4285f4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8Z"/><path fill="#34a853" d="M12 24c3.2 0 6-1 8-2.9l-3.9-3a7.2 7.2 0 0 1-10.8-3.8h-4v3.1A12 12 0 0 0 12 24"/><path fill="#fbbc05" d="M5.3 14.3a7 7 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8Z"/><path fill="#ea4335" d="M12 4.7c1.8 0 3.5.6 4.7 1.8L20.2 3A11.9 11.9 0 0 0 1.3 6.6l4 3.1a7.1 7.1 0 0 1 6.7-5Z"/></svg>`
 const app=(key,name,domain,glyph)=>`<div class="app" data-app="${key}">
 <div class="appIcon">${icon(glyph)}</div><div><strong>${name}</strong><small>${domain}</small></div>
 <span class="status">Signed out</span><button class="btn outline" data-action="${key}">Sign in</button></div>`
+const duty=(name,text)=>`<div><dt>${name}</dt><dd>${text}</dd></div>`
 const home=`<div class="intro"><section class="wrap hero">
 <div class="pitch">
-<a class="version" href="${repo}/blob/main/package.json"><i></i> v1.0 release candidate</a>
+<a class="version" href="${repo}#readme"><i></i> ${release}</a>
 <h1>One sign-in.<br><em>Every app.</em></h1>
 <p>Self-hosted single sign-on for apps on different domains. Built with OpenID Connect on Cloudflare Workers and D1.</p>
 <div class="buttons"><a class="btn primary" href="/docs/">Get started ${icon('arrow')}</a><a class="btn outline" href="#demo">${icon('play')} Try the demo</a></div>
@@ -71,35 +78,49 @@ const home=`<div class="intro"><section class="wrap hero">
 <span>${google}Google sign-in</span>
 <span>${icon('fingerprint')}Passkeys</span>
 <span><i class="ts">TS</i>TypeScript</span></div></div>
-<section class="wrap try" id="demo"><div class="eyebrow">Interactive demo</div>
-<div class="live"><div><h2>Try live sign-in</h2>
-<p>Use Google, add a passkey and switch between two real apps. Demo accounts expire after seven days of inactivity.</p>
-<a class="policy" href="https://xauth-demo.xandernorth.com/privacy">How the demo uses your data</a></div>
-<a class="btn primary" href="https://xauth-demo.xandernorth.com/">Open live demo ${icon('up')}</a></div>
-<div class="heading"><h2>Try the simulation</h2><button id="reset" class="text">${icon('reset')} Reset demo</button></div>
-<p>Use a fictional identity. Sign in to one app, then open the other. Try signing out of just one.</p>
+<section class="wrap duties"><div class="eyebrow">What it does</div>
+<h2>XAuth signs people in.<br>Your apps do the rest.</h2>
+<div class="split"><div><h3>XAuth handles</h3><dl>
+${duty('Sign-in','People use Google and can add a passkey for next time.')}
+${duty('Access','Make each app private, invite-only, open to requests or public.')}
+${duty('Consent','People see what an app is asking for before they share it.')}
+${duty('Account controls','Block an account, end its XAuth sessions or withdraw its access from a dashboard.')}
+</dl></div><div><h3>Each app handles</h3><dl>
+${duty('Its own session','An encrypted cookie on the app’s own domain. It lasts eight hours unless you change it.')}
+${duty('Roles and data','XAuth says who someone is. The app decides what they can see and do.')}
+${duty('Ending sessions early','Blocking someone at XAuth stops new sign-ins but leaves open app sessions running. An app that needs to cut them off should do its own check on each request.')}
+</dl></div></div></section>
+<section class="try" id="demo"><div class="wrap"><div class="eyebrow">Demo</div>
+<h2>See single sign-on work</h2>
+<p class="sub">Sign in to Workspace, then to Analytics. The second app asks for your approval, but not for another login. Then sign out of just one.</p>
 <noscript>Enable JavaScript to try the interactive demo.</noscript>
 <div class="lab"><div class="sessions">
-<div class="issuer"><img src="/favicon.svg" alt="" width="36" height="36"><div><strong>XAuth</strong><small id="identity">No shared sign-in yet</small></div><button class="text" hidden id="end">End SSO</button></div>
+<div class="issuer"><img src="/favicon.svg" alt="" width="36" height="36"><div><strong>XAuth</strong><small id="identity">Not signed in</small></div><button class="text" hidden id="end">Sign out of XAuth</button></div>
 ${app('a','Workspace','work.example.com','grid')}
 ${app('b','Analytics','stats.example.org','chart')}
-</div><div class="trace"><div class="traceTop"><span>Session activity</span><span class="lights">● ● ●</span></div>
+</div><div class="trace"><div class="traceTop"><span>What’s happening</span><button id="reset">${icon('reset')} Start over</button></div>
 <ol id="log" aria-live="polite" aria-relevant="additions"></ol></div></div>
-<p class="note">${icon('lock')} This simulation uses a fictional identity and runs entirely in this tab. Refresh to clear it.</p>
+<p class="note">${icon('lock')} This simulation uses a made-up account and runs entirely in this tab. Refresh to clear it.</p>
+<div class="live"><div><h3>Try it with a real account</h3>
+<p>Sign in with Google, add a passkey and move between two deployed apps. Demo accounts are deleted after seven days of inactivity.</p>
+<a class="policy" href="https://xauth-demo.xandernorth.com/privacy">How the demo uses your data</a></div>
+<a class="btn primary" href="https://xauth-demo.xandernorth.com/">Open live demo ${icon('up')}</a></div>
 <dialog aria-labelledby="request"><img src="/favicon.svg" width="44" height="44" alt=""><h3 id="request">Sign in to XAuth</h3>
 <p id="explain"></p><div class="sample"><b>JD</b><span>Jamie Doe<small>jamie@example.test</small></span></div>
 <div class="buttons"><button id="continue" class="btn primary">Continue</button><button id="cancel" class="btn outline">Cancel</button></div></dialog>
-</section>
-<section class="learn"><div class="wrap"><div class="eyebrow">Architecture</div><h2>One issuer, separate sessions</h2>
-<p>Follow a sign-in from the first redirect to the encrypted cookie that stays on each app’s domain.</p>
-<a href="/architecture/" class="btn outline">Explore the diagrams ${icon('arrow')}</a></div></section>`
-for(const [path,title,html] of [
-  ['/','Self-hosted single sign-on',home],
-  ['/docs/','Documentation',docs(icon,repo)],
-  ['/architecture/','Architecture',architecture(icon)],
-  ['404','Page not found','<section class="wrap try"><h1>Page not found</h1><a href="/">Return to XAuth</a></section>']
+</div></section>
+<section class="learn"><div class="wrap"><div><div class="eyebrow">Architecture</div><h2>One sign-in service, separate sessions</h2>
+<p>Follow a sign-in from the first redirect to the encrypted cookie each app keeps on its own domain.</p>
+<a href="/architecture/" class="btn outline">See how it works ${icon('arrow')}</a></div>
+${systemMap(icon)}</div></section>`
+for(const [path,title,description,html] of [
+  ['/','Self-hosted single sign-on','Open-source single sign-on for apps on different domains. Host it yourself on Cloudflare Workers and D1, with Google sign-in, passkeys and OpenID Connect.',home],
+  ['/docs/','Documentation','Test XAuth on your computer, deploy your own sign-in service to Cloudflare and connect your first app.',docs(icon,repo)],
+  ['/architecture/','Architecture','How XAuth signs people in across separate domains, what each side checks and where sessions live.',architecture(icon)],
+  ['404','Page not found','This page doesn’t exist.',`<section class="wrap missing"><h1>Page not found</h1><p>The link may be old or mistyped.</p>
+<div class="buttons"><a class="btn primary" href="/">Go to the home page</a><a class="btn outline" href="/docs/">Read the documentation</a></div></section>`]
 ]){
   const file=path==='404'?'dist/404.html':'dist'+path+'index.html'
   if(path!=='404')mkdirSync('dist'+path,{recursive:true})
-  writeFileSync(file,shell(path,title,html))
+  writeFileSync(file,shell(path,title,description,html))
 }

@@ -17,6 +17,10 @@ export interface PageOptions {
 }
 
 const star = '<span class="star" aria-hidden="true"></span>';
+const cross = "M6 8h9l19 24h-9zM24 8h10l-10 12-5-6zM6 32l10-12 5 6-5 6z";
+// The XAuth mark belongs to the default brand. Renamed deployments get a neutral star.
+const crossMark = `<svg class="mark" viewBox="4 6 32 28" aria-hidden="true"><path d="${cross}"/></svg>`;
+const crossArt = `<svg class="signal-mark" viewBox="4 6 32 28"><path d="${cross}"/></svg>`;
 const arrow = '<span aria-hidden="true">→</span>';
 const scopeDescriptions: Record<string, string> = {
   openid: "Confirm your identity",
@@ -79,13 +83,13 @@ function pageContent({demo, workspace:host}: PageOptions, name: string, short: s
   const heading = name.startsWith(short + " ") ? short + "<br>" + name.slice(short.length + 1) : name;
   const workspace = demo && host && /^https:\/\/[a-z0-9.-]+$/.test(host)
     ? `<a class="button secondary" href="${host}/">Open Workspace ${arrow}</a>` : "";
-  const note = '<p class="intro">This demo uses your real Google identity. Visitor accounts expire after seven days of inactivity. <a href="/privacy">Privacy details</a></p>';
+  const note = '<p class="note">This demo uses your real Google account. Demo accounts are deleted after seven days of inactivity. <a href="/privacy">How your data is used</a></p>';
   return {
   "/": {
     title: demo ? "XAuth Live Demo" : name,
     body: demo ? `<h1>XAuth Live Demo</h1>
-      <p>Try single sign-on across two sample apps. Sign in with Google, add a passkey in your account, then sign out and use your passkey to return.</p>
-      ${note}<div class="actions"><a class="button primary" href="/login">Try Google or a passkey ${arrow}</a>${workspace}</div>` : `<h1>${heading}</h1>
+      <p class="intro">Sign in once, then move between two sample apps. You can also add a passkey and use it the next time you sign in.</p>
+      <div class="actions"><a class="button primary" href="/login">Sign in ${arrow}</a>${workspace}</div>${note}` : `<h1>${heading}</h1>
       <p class="intro">Sign in with Google or a registered passkey to use connected ${short} apps. Review what each app can access and manage your sign-in sessions here.</p>
       <div class="actions">
         <a class="button primary" href="/login">Sign in ${arrow}</a>
@@ -95,9 +99,11 @@ function pageContent({demo, workspace:host}: PageOptions, name: string, short: s
   "/login": {
     title: "Sign in",
     body: `<h1>Sign in</h1>
-      <p class="intro">Choose the Google account you want to use. This sets the identity for new ${short} sign-ins in this browser.</p>
-      <button class="button primary" type="button" id="google-sign-in" disabled>Continue with Google ${arrow}</button>
-      <button class="button secondary" id="use-key" hidden>Use a passkey</button>
+      <p class="intro">Choose the account you want to use. New ${short} app sign-ins in this browser will use it too.</p>
+      <div class="actions">
+        <button class="button primary" type="button" id="google-sign-in" disabled>Continue with Google ${arrow}</button>
+        <button class="button secondary" type="button" id="use-key" hidden>Use a passkey</button>
+      </div>
       ${status()}${demo ? note : ""}`,
   },
   "/account": {
@@ -190,6 +196,8 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   const body = path === "/privacy" && email && /^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
     ? page.body.replace("contact your administrator", `contact <a href="mailto:${email}">${email}</a>`)
     : page.body;
+  const xauth = short === "XAuth";
+  const reading = path === "/privacy" || path === "/terms";
   const title = path === "/" ? page.title : `${page.title} · ${name}`;
   const script = ["/login", "/consent", "/account", "/access"].includes(path)
     ? '<script type="module" src="/ui.js"></script>'
@@ -208,18 +216,18 @@ export function renderPage(path: string, options: PageOptions = {}): string {
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header wrap">
-    <a class="brand" href="/">${star}<span>${options.demo ? "XAuth Live Demo" : wordmark}</span></a>
+    <a class="brand" href="/">${xauth ? crossMark : star}<span>${options.demo ? "XAuth Live Demo" : wordmark}</span></a>
     ${path === "/account" ? "" : '<a class="account-link" href="/account">My account</a>'}
   </header>
   <main class="wrap" id="main" tabindex="-1">
-    <div class="panel">
+    <div class="panel${reading ? " reading" : ""}">
       <div class="panel-content">${body}</div>
-      <div class="panel-art" aria-hidden="true">
+      ${reading ? "" : `<div class="panel-art" aria-hidden="true">
         <div class="orbit orbit-outer"></div>
         <div class="orbit orbit-inner"></div>
         <span class="axis axis-x"></span><span class="axis axis-y"></span>
-        <span class="signal"></span><span class="point point-one"></span><span class="point point-two"></span>
-      </div>
+        ${xauth ? crossArt : '<span class="signal"></span>'}<span class="point point-one"></span><span class="point point-two"></span>
+      </div>`}
     </div>
     ${script ? '<noscript>Enable JavaScript to use the account controls.</noscript>' : ""}
   </main>
@@ -259,13 +267,18 @@ const styles = `
   .brand-sub, .account-link { color: var(--muted); }
   .account-link { font-size: .9rem; font-weight: 650; }
   .star { display: inline-block; width: 1.7rem; aspect-ratio: 1; background: var(--blue); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+  .mark { width: 1.75rem; fill: var(--blue); }
   main { flex: auto; padding-block: clamp(2rem, 9vh, 7.5rem); }
   .panel { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); border: 1px solid var(--border); border-radius: 1.5rem; overflow: hidden; background: white; box-shadow: 0 18px 48px #142f5310; }
+  .panel.reading { grid-template-columns: minmax(0, 1fr); max-width: 50rem; margin-inline: auto; }
+  .reading h1 { font-size: clamp(2.15rem, 5vw, 3.25rem); letter-spacing: -.05em; }
+  .reading h2 { margin-top: 1.75rem; color: #16253d; }
   .panel-content { min-width: 0; padding: clamp(2rem, 6vw, 5rem); }
   h1 { margin: 0 0 1rem; font-size: clamp(2.15rem, 5.7vw, 4.75rem); letter-spacing: -.075em; line-height: 1.02; font-weight: 720; overflow-wrap: anywhere; }
   h2 { margin: 0 0 .65rem; font-size: 1.05rem; line-height: 1.4; }
   .intro, .prose { color: var(--muted); line-height: 1.62; }
-  .intro { font-size: 1.08rem; max-width: 31ch; margin: 0 0 2rem; }
+  .intro { font-size: 1.08rem; max-width: 38ch; margin: 0 0 1.75rem; }
+  .note { max-width: 46ch; margin: 1.5rem 0 0; font-size: .9rem; line-height: 1.55; color: var(--muted); }
   .prose p { margin: 0 0 1rem; overflow-wrap: anywhere; }
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
   .button { display: inline-flex; min-height: 2.9rem; max-width: 100%; align-items: center; justify-content: center; gap: .75rem; padding: .65rem 1rem; border: 1px solid transparent; border-radius: .65rem; text-decoration: none; font: inherit; font-size: .88rem; font-weight: 700; line-height: 1.35; cursor: pointer; }
@@ -299,6 +312,7 @@ const styles = `
   .axis-x { height: 1px; width: 90%; }
   .axis-y { height: 90%; width: 1px; }
   .signal { width: 39%; max-width: 13rem; aspect-ratio: 1; background: linear-gradient(145deg, #ecf4ff, #9ab7f4 64%, #7292d9); clip-path: polygon(50% 0, 59% 41%, 100% 50%, 59% 59%, 50% 100%, 41% 59%, 0 50%, 41% 41%); }
+  .signal-mark { position: absolute; width: 27%; max-width: 9rem; fill: #dfe9ff; }
   .point { width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; }
   .point-one { top: 28%; left: 69%; }
   .point-two { right: 69%; bottom: 30%; }
@@ -315,11 +329,12 @@ const styles = `
     .orbit { max-width: 11rem; }
     .orbit-inner { max-width: 7.75rem; }
     .signal { max-width: 5.25rem; }
+    .signal-mark { max-width: 4rem; }
     .axis-x { width: 65%; }
   }
   @media (forced-colors: active) {
     .button { border-color: ButtonText; }
-    .panel-art, .star { display: none; }
+    .panel-art, .star, .mark { display: none; }
     .panel { grid-template-columns: minmax(0, 1fr); }
   }
 `;

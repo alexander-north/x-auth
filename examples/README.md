@@ -12,4 +12,4 @@ Deploy the examples only on domains you control. The two apps share the issuer a
 3. In each app's folder create an ignored `app.private.json` with `CLIENT_ID`, `CLIENT_SECRET` and `SESSION_SECRET`. Generate a separate base64url-encoded session secret from 32 random bytes per app.
 4. After installing the workspace dependencies at the repository root, run `npm run deploy -- --secrets-file app.private.json` inside each app folder.
 
-Sign in to A. Open B and verify that the browser reuses the central identity after any required consent. Sign out of B and check A again. A should remain signed in. The `/me` endpoint displays the local session for testing. Remove debug endpoints from your own application.
+Sign in to A. Open B and verify that the browser reuses the central identity after any required consent. Sign out of B and check A again. A should remain signed in. The `/me` endpoint shows the local session for testing. Leave it out of your own app.
