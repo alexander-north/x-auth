@@ -1,6 +1,6 @@
 import type {AccessModel} from './admission.ts'
 
-type Person={id:string,email:string,name:string,emailVerified:number,sessions:number,keys:number,last:number|null}
+type Person={id:string,email:string,name:string,emailVerified:number,blocked:number,sessions:number,keys:number,last:number|null}
 type App={client_id:string,model:AccessModel,name:string,redirectUris:string,disabled:number,last:number|null}
 type Link={client_id:string,email:string,subject:string|null,kind:'grant'|'invite'|'request'}
 type EventRow={at:number,event:string,email:string|null,name:string|null,status:number|null,ref:string|null}
@@ -13,11 +13,12 @@ const field=(name:string,value:string)=>`<input type="hidden" name="${name}" val
 const action=(label:string,op:string,id:string,target:string)=>`<form method="post">${field('client',id)}${field('target',target)}
   <button name="action" value="${op}">${label}</button></form>`
 
-export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth'){
+export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false){
   const query=new URL(request.url).searchParams
   const offset=Math.max(0,Math.min(1000000,parseInt(query.get('offset')||'0',10)||0))
   const [people,apps,links,events,jobs,summary]=await db.batch([
     db.prepare(`SELECT id,email,name,emailVerified,
+      EXISTS(SELECT 1 FROM blocked_accounts WHERE subject=u.id) blocked,
       (SELECT count(*) FROM session WHERE userId=u.id AND unixepoch(expiresAt)>unixepoch()) sessions,
       (SELECT count(*) FROM passkey WHERE userId=u.id) keys,
       (SELECT max(at) FROM audit WHERE subject=u.id AND event='token.issued') last
@@ -61,12 +62,13 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
       (l.subject===u.id||!l.subject&&u.emailVerified&&l.email===u.email.toLowerCase())
     )))
     const targets=clients.filter(c=>!c.disabled&&c.model!=='public'&&!direct.includes(c))
-    return `<details class="item"><summary>${escape(u.email)} ${operator===u.id?'<em>Operator</em>':''}
+    return `<details class="item"><summary>${escape(u.email)} ${operator===u.id?'<em>Operator</em>':''}${u.blocked?'<em>Blocked</em>':''}
       <small>${u.emailVerified?'Verified':'Unverified'} · ${u.sessions} sessions · ${u.keys} passkeys · ${direct.length} restricted apps</small></summary>
       <p>${escape(u.name)} · Last app sign-in · ${time(u.last)}<br>Subject <code>${escape(u.id)}</code></p>
       ${direct.map(c=>`<div class="row">${escape(c.name)}${action('Revoke access','revoke',c.client_id,u.id)}</div>`).join('')}
       ${u.emailVerified&&targets.length?`<form method="post">${field('target',u.id)}<select name="client" aria-label="Grant access to" required><option value="">Select a restricted app</option>${targets.map(c=>`<option value="${escape(c.client_id)}">${escape(c.name)}</option>`).join('')}</select><button name="action" value="grant">Grant access</button></form>`:''}
-      ${operator!==u.id&&u.sessions?action('End all issuer sessions','sessions','',u.id):''}</details>`
+      ${operator===u.id?'':`<div class="row">${u.sessions?action('End all issuer sessions','sessions','',u.id):''}
+        ${u.keys?action('Remove passkeys','passkeys','',u.id):''}${u.blocked?action('Unblock account','unblock','',u.id):action('Block account','block','',u.id)}</div>`}</details>`
   }).join('')
   const cards=clients.map(c=>{
     const list=access.filter(l=>l.client_id===c.client_id)
@@ -84,11 +86,11 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
   const audit=(events.results as unknown as EventRow[]).map(e=>`<tr><td>${time(e.at)}</td><td>${escape(e.event)} ${e.status??''}</td>
       <td>${escape(e.name)}</td><td>${escape(e.email)||escape(e.ref)}</td></tr>`).join('')
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-  <title>Operations · ${escape(appName)}</title><style>${style}${readOnly?'form,#apps+p+section>details:last-child{display:none}':''}</style>
+  <title>Operations · ${escape(appName)}</title><style>${style}${readOnly||stale?'form,#apps+p+section>details:last-child{display:none}':''}</style>
   <header><nav><a href="/account">✦ ${escape(appName)}</a><a href="#users">Users</a><a href="#apps">Applications</a><a href="#activity">Activity</a></nav></header>
-  <main><h1>Operations</h1>${readOnly?'<p>Live demo · Read-only. Only Workspace and Analytics can request access.</p>':''}<section><div class="row">${[[counts.users,'Accounts'],[clients.length,'Apps'],[counts.issues,'Tokens issued · 24h'],[counts.errors,'Server errors · 15m']].map(([value,label])=>`<div class="metric">${value}<small>${label}</small></div>`).join('')}</div>
+  <main><h1>Operations</h1>${readOnly?'<p>Live demo · Read-only. Only Workspace and Analytics can request access.</p>':stale?'<p class="warn">Viewing only. Changes are available for 15 minutes after you sign in. <a href="/login">Sign in again</a></p>':''}<section><div class="row">${[[counts.users,'Accounts'],[clients.length,'Apps'],[counts.issues,'Tokens issued · 24h'],[counts.errors,'Server errors · 15m']].map(([value,label])=>`<div class="metric">${value}<small>${label}</small></div>`).join('')}</div>
     <div class="jobs">${jobsView}</div><div class="${alerts.length?'warn':'ok'}">${alerts.join('<br>')||'No active alerts'} · <a href="/admin">Refresh</a></div></section>
-  <h2 id="users">Users</h2><p>Public apps accept every signed-in user. Restricted access includes eligible invitations. App roles are managed by each application. Existing app sessions can continue after revocation.</p>
+  <h2 id="users">Users</h2><p>Public apps accept every signed-in user. Restricted access includes eligible invitations. App roles are managed by each application. Existing app sessions can continue after revocation or blocking. Blocking ends issuer sessions and refuses Google, passkeys and new tokens.</p>
   <section><form method="post">${field('action','lookup')}<input type="email" autocomplete="off" required name="target" aria-label="Account email" placeholder="Account email"><button>Look up user ID</button></form>
     ${rows}${offset?`<a href="?offset=${Math.max(0,offset-25)}#users">Previous users</a>`:''} ${users.length>25?`<a href="?offset=${offset+25}#users">Next users</a>`:''}</section>
   <h2 id="apps">Applications</h2><p>Private apps require grants. Invite mode also accepts verified email invitations. Request mode queues sign-ins for review. Changing modes preserves grants and invitations.</p>

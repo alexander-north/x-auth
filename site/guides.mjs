@@ -29,7 +29,7 @@ export function docs(icon,repo){
     ['issuer','Deploy an issuer',md.parse(issuer.replaceAll('](OPERATIONS.md)','](#operations)').replaceAll('](examples/README.md)',']('+repo+'/tree/main/examples)').replaceAll('](INTEGRATION.md)',']('+repo+'/blob/main/INTEGRATION.md)'))],
     ['client','Connect an app',md.parse(client)],
     ['admission','Access and sessions',md.parse(extract('Access and sessions'))+
-      '<p>To enroll a passkey, sign in with Google and visit <code>/account</code> within five minutes. Google remains available as a fallback.</p>'],
+      '<p>To enroll a passkey, sign in with Google and visit <code>/account</code> within five minutes. Google remains available as a fallback and is required at least once every 30 days.</p>'],
     ['operations','Run and maintain',`<p>The operator dashboard shows accounts, active sessions, grants, recent events and maintenance alerts. The optional maintenance Worker runs every 15 minutes. It needs a separate archive database and a public encryption key to retain monthly inventories.</p>
     <p>Keep the recovery key outside the deployment and rehearse decryption. Inventories exclude credentials, passkeys, tokens, signing keys and sessions. Review later revocations before reusing any permissions.</p>
     <div class="buttons"><a class="btn outline" href="${repo}/blob/main/OPERATIONS.md">Operations guide ${icon('up')}</a><a class="btn outline" href="${repo}/blob/main/SECURITY.md">Security policy ${icon('up')}</a></div>`]

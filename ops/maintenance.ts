@@ -8,7 +8,8 @@ export const inventory={
   oauthClient:'id,clientId,name,userId,redirectUris,disabled,scopes,tokenEndpointAuthMethod,grantTypes,responseTypes,requirePKCE',
   app_access_models:'client_id,model',
   app_subject_grants:'client_id,subject',
-  app_email_invites:'client_id,email,subject,revoked_at'
+  app_email_invites:'client_id,email,subject,revoked_at',
+  blocked_accounts:'subject'
 }
 
 const encode=(a:ArrayBuffer|Uint8Array)=>{
@@ -57,7 +58,7 @@ async function cleanup({DB}:Bindings,now:Date){
     ['audit','at',Math.floor(+now/1000)-30*86400]
   ]
   const batch=await DB.batch(targets.map(([table,col,cutoff])=>DB.prepare(
-    'DELETE FROM '+table+' WHERE rowid IN (SELECT rowid FROM '+table+' WHERE '+col+' < ? ORDER BY '+col+' LIMIT 500)'
+    'DELETE FROM '+table+' WHERE rowid IN (SELECT rowid FROM '+table+' WHERE '+col+' < ? ORDER BY '+col+' LIMIT 5000)'
   ).bind(cutoff)))
   const pending=await DB.batch(targets.map(([table,col,cutoff])=>DB.prepare(
     'SELECT 1 FROM '+table+' WHERE '+col+' < ? LIMIT 1'

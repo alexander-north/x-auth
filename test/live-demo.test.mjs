@@ -13,7 +13,7 @@ const secret=()=>randomBytes(32).toString('base64url')
 
 test('visitor consent and account lifetime are strictly demo-local',async t=>{
   const DB=await database(t)
-  for(const path of ['migrations/0001_identity','migrations/0002_admission','migrations/0003_passkeys','migrations/0004_operations','examples/live/schema']){
+  for(const path of ['migrations/0001_identity','migrations/0002_admission','migrations/0003_passkeys','migrations/0004_operations','migrations/0005_account_controls','examples/live/schema']){
     const sql=readFileSync(new URL('../'+path+'.sql',import.meta.url),'utf8').replaceAll('\r','')
     const chunks=sql.split(/;\n+(?=CREATE |DROP |INSERT |$)/i).filter(s=>s.trim())
     await DB.batch(chunks.map(sql=>DB.prepare(sql)))
@@ -85,5 +85,7 @@ test('demo clients omit the diagnostic session endpoint and refuse unexpected ho
   const get=path=>app.fetch(new Request(env.APP_ORIGIN+path),env)
   assert.equal((await get('/me')).status,404)
   assert.equal((await app.fetch(new Request(ORIGIN),env)).status,403)
-  assert.match(await (await get('/')).text(),/Signed out/)
+  const home=await get('/')
+  assert.match(home.headers.get('strict-transport-security'),/max-age=31536000/)
+  assert.match(await home.text(),/Signed out/)
 })

@@ -9,15 +9,25 @@ type PendingRequestRow = {
   requested_at: string;
 };
 
+// Issued access tokens are rows that keep working at userinfo and introspection until
+// they expire. Every change that can withdraw access also deletes the affected rows.
+const tokenTables = ['oauthAccessToken', 'oauthRefreshToken'];
+
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
 export async function setAccessModel(db: D1Database, clientId: string, model: AccessModel): Promise<void> {
-  await db.prepare(`
-    INSERT INTO app_access_models (client_id, model) VALUES (?1, ?2)
-    ON CONFLICT (client_id) DO UPDATE SET model = excluded.model
-  `).bind(clientId, model).run();
+  await db.batch([
+    ...tokenTables.map((table) => db.prepare(`
+      DELETE FROM ${table} WHERE clientId = ?1
+        AND EXISTS (SELECT 1 FROM app_access_models WHERE client_id = ?1 AND model <> ?2)
+    `).bind(clientId, model)),
+    db.prepare(`
+      INSERT INTO app_access_models (client_id, model) VALUES (?1, ?2)
+      ON CONFLICT (client_id) DO UPDATE SET model = excluded.model
+    `).bind(clientId, model),
+  ]);
 }
 
 export async function grantAccess(db: D1Database, clientId: string, subject: string): Promise<void> {
@@ -42,6 +52,9 @@ export async function revokeAccess(db: D1Database, clientId: string, subject: st
       WHERE client_id = ?1 AND revoked_at IS NULL AND (subject = ?2
         ${includeOpenInvite?"OR (subject IS NULL AND email=(SELECT lower(email) FROM user WHERE id=?2 AND emailVerified=1))":""})
     `).bind(clientId, subject),
+    ...tokenTables.map((table) => db.prepare(`
+      DELETE FROM ${table} WHERE clientId = ?1 AND userId = ?2
+    `).bind(clientId, subject)),
   ]);
 }
 
@@ -56,10 +69,18 @@ export async function inviteAccess(db: D1Database, clientId: string, email: stri
 }
 
 export async function revokeInvite(db: D1Database, clientId: string, email: string): Promise<void> {
-  await db.prepare(`
-    UPDATE app_email_invites SET revoked_at = CURRENT_TIMESTAMP
-    WHERE client_id = ?1 AND email = ?2 AND revoked_at IS NULL
-  `).bind(clientId, normalizeEmail(email)).run();
+  const address = normalizeEmail(email);
+  await db.batch([
+    ...tokenTables.map((table) => db.prepare(`
+      DELETE FROM ${table} WHERE clientId = ?1
+        AND userId IN (SELECT subject FROM app_email_invites WHERE client_id = ?1 AND email = ?2)
+        AND userId NOT IN (SELECT subject FROM app_subject_grants WHERE client_id = ?1)
+    `).bind(clientId, address)),
+    db.prepare(`
+      UPDATE app_email_invites SET revoked_at = CURRENT_TIMESTAMP
+      WHERE client_id = ?1 AND email = ?2 AND revoked_at IS NULL
+    `).bind(clientId, address),
+  ]);
 }
 
 export async function listPendingRequests(db: D1Database, clientId: string) {

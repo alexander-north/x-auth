@@ -36,6 +36,11 @@ function setupLogin(): void {
           if(!('redirect' in data && data.redirect)) window.location.assign('/account')
           return
         }
+        if(error && 'code' in error && error.code==='GOOGLE_SIGN_IN_REQUIRED'){
+          showStatus(status,"Continue with Google this time. We confirm your Google account every 30 days.",true)
+          signIn.disabled=false
+          return
+        }
       }catch{}
       showStatus(status,"Passkey sign-in didn’t finish. Retry or continue with Google.",true)
       passkey.disabled=false

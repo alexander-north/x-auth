@@ -12,5 +12,8 @@ Use a disposable local instance and synthetic identities for testing. Include th
 - Configure an exact HTTPS origin and register only applications you control. Dynamic client registration is disabled. A public app admission policy admits any signed-in identity.
 - Keep signing material, client credentials, deployment access and recovery keys separate. The public workflow uses read-only repository permissions and runs offline application tests. Never attach production secrets or deployment workflows to an untrusted checkout.
 - The verified operator controls registrations and admission. Account deletion requires a fresh session, confirmation and a valid operator. Transfer responsibilities before deleting an operator or client owner. Passkeys use the issuer host and require user verification.
+- Blocking an account or withdrawing access takes effect at the issuer immediately, including for issued access tokens. It cannot reach a session an application has already created.
+- XAuth trusts Google for control of an email address and learns of changes only when someone signs in with Google. An account whose Google access has ended can use an enrolled passkey for up to 30 days after its last Google sign-in. Block the account to end access sooner.
+- Responses ask browsers to use HTTPS for one year. Subdomains are not included.
 - Application session revocation, role checks and safe local account linking remain application responsibilities. Never identify a returning account solely by email.
 - Recheck the provider's code exchange and admission ordering on dependency upgrades. Review retention, cookie policies and the public policy pages for your actual deployment.

@@ -102,7 +102,11 @@ Keep each deployment's local configuration and credentials outside version contr
 
 Invitations are database entries. The issuer sends no email. App roles, tenant isolation, billing and account linking belong in the app. Use the exact issuer and subject together. A user may have several independent Google identities.
 
-The issuer checks admission again at token exchange. Existing local sessions can survive withdrawal, account deletion and central logout. The SDK default is eight hours. To end local access immediately, check membership on protected requests or use revocable app sessions.
+Each Google sign-in refreshes the stored email and verification status. The subject never changes. If Google confirms that an address now belongs to a different Google account, the previous holder loses that address, their issuer sessions and any unclaimed invitation to it. They keep their subject, grants and claimed invitations, and must sign in with Google again.
+
+Issuer sessions last seven days and activity does not extend them. A passkey works only if the account has signed in with Google within the last 30 days. Dashboard changes require a sign-in within the last 15 minutes. The operator can end an account's sessions, remove its passkeys or block it. Blocking ends issuer sessions and access tokens and refuses new sign-ins until it is reversed.
+
+The issuer checks admission again at token exchange. Withdrawing access also deletes access tokens already issued for that app. Existing local sessions can survive withdrawal, blocking, account deletion and central logout. The SDK default is eight hours. To end local access immediately, check membership on protected requests or use revocable app sessions.
 
 ## Contributing
 

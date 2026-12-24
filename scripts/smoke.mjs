@@ -4,14 +4,14 @@ const ORIGIN='https://auth.example.com'
 const mf=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:'.wrangler/smoke/index.js',compatibilityDate:'2026-04-01',compatibilityFlags:['nodejs_compat'],cf:false,d1Databases:['DB'],bindings:{ORIGIN,BETTER_AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture'}}))
 try {
  const db=await mf.getD1Database('DB')
- for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations']){
+ for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls']){
   const sql=readFileSync('migrations/'+file+'.sql','utf8')
-  await db.batch(sql.split(file==='0004_operations'?/;\r?\n(?=CREATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
+  await db.batch(sql.split(/^000[45]/.test(file)?/;\r?\n(?=CREATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
  }
  for(const path of ['/health','/login','/api/auth/passkey/generate-authenticate-options','/api/auth/.well-known/openid-configuration','/api/auth/jwks','/api/auth/get-session']){
   const res=await mf.dispatchFetch(ORIGIN+path,{headers:{'X-XAuth':'1'}})
   console.log(path,res.status,res.headers.get('content-type'))
-  if(!res.ok) process.exitCode=1
+  if(!res.ok || !res.headers.get('strict-transport-security')) process.exitCode=1
   await res.text()
  }
  const res=await mf.dispatchFetch(ORIGIN+'/api/auth/sign-in/social',{method:'POST',headers:{Origin:ORIGIN,'content-type':'application/json'},

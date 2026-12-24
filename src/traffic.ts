@@ -14,6 +14,15 @@ const actions:Record<string,string>={
   '/api/auth/passkey/generate-register-options':'passkey.createOptions',
   '/api/auth/passkey/generate-authenticate-options':'passkey.loginOptions',
 }
+// One IPv6 customer usually controls a whole /64, so count that as one client.
+export function network(req:Request){
+  const ip=(req.headers.get('cf-connecting-ip')||'unknown').toLowerCase()
+  if(!ip.includes(':')) return ip
+  if(ip.includes('.')) return ip.slice(ip.lastIndexOf(':')+1)
+  const [head,tail]=ip.split('::').map(part=>part?part.split(':'):[])
+  const groups=tail?[...head,...Array(Math.max(0,8-head.length-tail.length)).fill('0'),...tail]:head
+  return groups.slice(0,4).map(g=>g.replace(/^0+(?=.)/,'')).join(':')+'::/64'
+}
 export async function throttle(req:Request,env:Traffic){
   const path=new URL(req.url).pathname
   if(!path.startsWith('/api/auth/') && !Object.hasOwn(actions,path)) return false
@@ -21,7 +30,7 @@ export async function throttle(req:Request,env:Traffic){
   const interactive=action.startsWith('passkey.') || ['operator','security','google.start','consent.reply','logout','session.endOthers'].includes(action)
   const bucket=interactive?env.INTERACTIVE:env.PROTOCOL
   if(!bucket) return false
-  const key=action+':'+(req.headers.get('cf-connecting-ip')||'unknown')
+  const key=action+':'+network(req)
   return !(await bucket.limit({key})).success
 }
 
@@ -46,7 +55,6 @@ export async function bounded(req:Request){
 export async function audit(db:D1Database,req:Request,res:Response,ref:string|null,limiter?:RateLimit){
   const path=new URL(req.url).pathname, status=res.status
   if(!Object.hasOwn(actions,path)&&status<500) return
-  if(status===429 && limiter && !(await limiter.limit({key:'throttle'})).success) return
   if(status<400 && (path==='/health'||path==='/account/security'||path.includes('generate-')||path==='/admin'&&req.method==='GET')) return
   let event=actions[path]??'service'
   const location=res.headers.get('location')
@@ -56,5 +64,8 @@ export async function audit(db:D1Database,req:Request,res:Response,ref:string|nu
     const target=new URL(location,req.url)
     event+=target.searchParams.has('error')?'.error':target.pathname==='/access'?'.blocked':'.redirect'
   }else event+='.response'
+  // Anyone can cause these rows, so sample them per client. Sign-ins, tokens and access changes
+  // are recorded by database triggers and are never sampled.
+  if(limiter && !(await limiter.limit({key:status===429?'throttle':event+':'+network(req)})).success) return
   await db.prepare('INSERT INTO audit(event,status,ref) VALUES (?,?,?)').bind(event,status,ref).run()
 }

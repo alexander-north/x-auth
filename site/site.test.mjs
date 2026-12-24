@@ -47,5 +47,6 @@ test('static pages link to existing local files and section IDs',()=>{
   assert.deepEqual(Object.keys(config).sort(),['assets','compatibility_date','name','preview_urls','workers_dev'])
   const policy=readFileSync(new URL('public/_headers',import.meta.url),'utf8')
   assert.match(policy,/default-src 'none'/)
+  assert.match(policy,/Strict-Transport-Security: max-age=31536000/)
   assert.doesNotMatch(policy,/connect-src|unsafe-inline/)
 })

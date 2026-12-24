@@ -10,7 +10,8 @@ const age=1800
 const headers={
   'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
   'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-  'Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex'
+  'Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex',
+  'Strict-Transport-Security':'max-age=31536000'
 }
 function page(env:Env,signed:boolean,failed=false){
   const first=env.APP==='workspace'
