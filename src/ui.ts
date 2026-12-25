@@ -13,7 +13,12 @@ export interface PageOptions {
     destination: string;
     scopes: string[];
   };
-  accessStatus?: "pending" | "denied";
+  refusal?: {
+    pending: boolean;
+    email: string;
+    applicationName?: string;
+    switchAccount: string;
+  };
 }
 
 const star = '<span class="star" aria-hidden="true"></span>';
@@ -66,17 +71,15 @@ function consentPage(consent: PageOptions["consent"], name: string): string {
     ${status()}`;
 }
 
-export const accessCopy = {
-  pending: ["Your access is pending", "Ask your administrator to approve your access, then sign in again."],
-  denied: ["Access denied", "Ask your administrator to review your access if you expected to be able to sign in."],
-  unavailable: ["Access unavailable", "Ask your administrator to check the access for your Google account."],
-};
-
-function accessPage(accessStatus: PageOptions["accessStatus"]): string {
-  const [title, description] = accessCopy[accessStatus ?? "unavailable"];
-  return `<h1 id="access-title">${title}</h1>
-    <p class="intro" id="access-description">${description}</p>
-    <a class="button secondary" href="/login">Back to sign in ${arrow}</a>`;
+function refusalPage({ pending, email, applicationName, switchAccount }: NonNullable<PageOptions["refusal"]>): string {
+  const app = applicationName ? escapeHtml(applicationName) : "this app";
+  const [title, description] = pending
+    ? ["Access pending", `Your administrator needs to approve this account before you can use ${app}. Once they have, sign in again from the app.`]
+    : ["Access denied", `This account doesn’t have access to ${app}. Use a different account, or ask your administrator for access.`];
+  return `<h1>${title}</h1>
+    <p class="intro">${description}</p>
+    <dl class="details"><dt>Signed in as</dt><dd>${escapeHtml(email)}</dd></dl>
+    <a class="button ${pending ? "secondary" : "primary"}" href="${escapeHtml(switchAccount)}">Use a different account ${arrow}</a>`;
 }
 
 function pageContent({demo, workspace:host}: PageOptions, name: string, short: string) {
@@ -185,13 +188,13 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   const wordmark = name.startsWith(short + " ")
     ? `${short} <span class="brand-sub">${name.slice(short.length+1)}</span>` : name;
   const page = path === "/consent"
-    ? { title: "App consent", body: consentPage(options.consent, name) }
-    : path === "/access"
-      ? { title: "Account access", body: accessPage(options.accessStatus) }
-      : Object.hasOwn(pages, path) ? pages[path as keyof typeof pages] : {
-        title: "Page not found",
-        body: `<h1>Page not found</h1><a class="button secondary" href="/">Back to ${name} ${arrow}</a>`,
-      };
+    ? options.refusal
+      ? { title: options.refusal.pending ? "Access pending" : "Access denied", body: refusalPage(options.refusal) }
+      : { title: "App consent", body: consentPage(options.consent, name) }
+    : Object.hasOwn(pages, path) ? pages[path as keyof typeof pages] : {
+      title: "Page not found",
+      body: `<h1>Page not found</h1><a class="button secondary" href="/">Back to ${name} ${arrow}</a>`,
+    };
   const email = options.supportEmail;
   const body = path === "/privacy" && email && /^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
     ? page.body.replace("contact your administrator", `contact <a href="mailto:${email}">${email}</a>`)
@@ -199,7 +202,7 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   const xauth = short === "XAuth";
   const reading = path === "/privacy" || path === "/terms";
   const title = path === "/" ? page.title : `${page.title} · ${name}`;
-  const script = ["/login", "/consent", "/account", "/access"].includes(path)
+  const script = ["/login", "/consent", "/account"].includes(path) && !options.refusal
     ? '<script type="module" src="/ui.js"></script>'
     : "";
 
