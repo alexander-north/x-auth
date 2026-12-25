@@ -34,11 +34,13 @@ export async function fixture(t){
 // Complete the real Google callback against a synthetic token response.
 let visitor=0
 const part=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
-export async function googleSignIn(settings,identity){
+export async function googleSignIn(settings,identity,{query,cookie}={}){
   const real=globalThis.fetch, now=Math.floor(Date.now()/1000)
   // Better Auth allows three sign-in starts per address in ten seconds.
-  const ip={'cf-connecting-ip':'198.51.100.'+(++visitor)}, headers={origin:ORIGIN,'content-type':'application/json',...ip}
+  const ip={'cf-connecting-ip':'198.51.100.'+(++visitor)}, headers={origin:ORIGIN,'content-type':'application/json',...(cookie&&{cookie}),...ip}
   const cookies=res=>res.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ')
+  // A newer cookie replaces an older one with the same name, as in a browser.
+  const merge=(...jars)=>[...new Map(jars.filter(Boolean).flatMap(jar=>jar.split('; ')).map(c=>[c.split('=')[0],c])).values()].join('; ')
   globalThis.fetch=async(url,init)=>{
     if(!String(url?.url??url).startsWith('https://oauth2.googleapis.com/token')) return real(url,init)
     const claims={iss:'https://accounts.google.com',aud:env.GOOGLE_CLIENT_ID,iat:now,exp:now+3600,name:'Test',...identity}
@@ -46,11 +48,11 @@ export async function googleSignIn(settings,identity){
   }
   try{
     const start=await worker.fetch(new Request(ORIGIN+'/api/auth/sign-in/social',{method:'POST',headers,
-      body:JSON.stringify({provider:'google',callbackURL:'/account',errorCallbackURL:'/login'})}),settings)
+      body:JSON.stringify({provider:'google',callbackURL:'/account',errorCallbackURL:'/login',oauth_query:query})}),settings)
     assert.equal(start.status,200)
     const state=new URL((await start.json()).url).searchParams.get('state')
     const done=await worker.fetch(new Request(ORIGIN+'/api/auth/callback/google?code=fixture&state='+encodeURIComponent(state),
-      {headers:{cookie:cookies(start),...ip}}),settings)
+      {headers:{accept:'text/html',cookie:merge(cookie,cookies(start)),...ip}}),settings)
     return {location:done.headers.get('location'),cookie:cookies(done)}
   }finally{globalThis.fetch=real}
 }

@@ -1,6 +1,6 @@
 import {branding} from './branding.ts'
 import {security,keyRoutes} from './security.ts'
-import {audit,bounded,throttle,type Traffic} from './traffic.ts'
+import {audit,bounded,refusedHeader,throttle,type Traffic} from './traffic.ts'
 import {oauthProviderAuthServerMetadata,verifyOAuthQueryParams} from '@better-auth/oauth-provider'
 import {createAuth,type Settings} from './auth.ts'
 import {admit} from './admission.ts'
@@ -8,7 +8,7 @@ import {admin} from './admin.ts'
 import {renderPage} from './ui.ts'
 
 interface Env extends Settings,Traffic { DB:D1Database; ASSETS:Fetcher }
-const pages=['/','/login','/account','/privacy','/terms','/access']
+const pages=['/','/login','/account','/privacy','/terms']
 const api=new Set([...keyRoutes,
   'sign-in/social','callback/google','get-session','list-sessions','revoke-other-sessions','sign-out',
   'jwks','.well-known/openid-configuration','.well-known/oauth-authorization-server',
@@ -57,9 +57,7 @@ async function route(request:Request,env:Env) {
   if(!['GET','POST'].includes(request.method)) return new Response(null,{status:405})
   if(path==='/ui.js') return env.ASSETS.fetch(request)
   if(pages.includes(path)){
-    const status=url.searchParams.get('status')
-    const accessStatus=status==='pending'||status==='denied'?status:undefined
-    return html(renderPage(path,{brand:env,accessStatus,supportEmail:env.SUPPORT_EMAIL,demo:!!env.DEMO_MODE,workspace:env.DEMO_WORKSPACE}))
+    return html(renderPage(path,{brand:env,supportEmail:env.SUPPORT_EMAIL,demo:!!env.DEMO_MODE,workspace:env.DEMO_WORKSPACE}))
   }
   const metadata=path==='/.well-known/oauth-authorization-server/api/auth'
   if(!metadata && path!=='/account/security' && path!=='/health' && path!=='/admin' && path!=='/consent' &&
@@ -129,7 +127,11 @@ async function route(request:Request,env:Env) {
     const client=await auth.api.getOAuthClientPublic({headers:request.headers,query:{client_id:id}})
     if(!await admit(env.DB,id,user)){
       const model=await env.DB.prepare('SELECT model FROM app_access_models WHERE client_id=?').bind(id).first<string>('model')
-      return Response.redirect(env.ORIGIN+'/access?status='+(model==='request'?'pending':'denied'),303)
+      // Keep the signed request so another account can finish it. Reloading checks access again.
+      const page=html(renderPage('/consent',{brand:env,demo:!!env.DEMO_MODE,refusal:{pending:model==='request',email:user.email,
+        applicationName:client.client_name??undefined,switchAccount:'/login?'+query}}),403)
+      page.headers.set(refusedHeader,'1')
+      return page
     }
     const binding=await consentBinding(env.BETTER_AUTH_SECRET,session.session.id,query.toString())
     const proof=await binding.sign()
@@ -155,7 +157,7 @@ export default {
     if(ctx) ctx.waitUntil(log)
     else await log
     const navigation=request.method==='GET'&&request.headers.get('accept')?.includes('text/html')
-    if(navigation&&[400,401,403,429,500,503].includes(result.status)){
+    if(navigation&&!result.headers.has(refusedHeader)&&[400,401,403,429,500,503].includes(result.status)){
       const help=result.status===429?'Wait one minute before trying again.':result.status===403?
         'Check that you are signed in with the correct account, then restart from the app.':
         'Please try again from the app. If the problem continues, contact your administrator.'
@@ -166,6 +168,7 @@ export default {
       result=page
     }
     const out=new Response(result.body,result)
+    out.headers.delete(refusedHeader)
     out.headers.set('Cache-Control','no-store')
     // Native same-origin form POSTs need Origin for the admin CSRF check.
     out.headers.set('Referrer-Policy',new URL(request.url).pathname==='/admin'?'same-origin':'no-referrer')

@@ -1,3 +1,6 @@
+// Internal marker for a page that refuses an account access to an app. Never sent to the browser.
+export const refusedHeader='x-auth-refused'
+
 export interface Traffic { INTERACTIVE?:RateLimit; PROTOCOL?:RateLimit; AUDIT_LIMIT?:RateLimit }
 
 const actions:Record<string,string>={
@@ -59,10 +62,11 @@ export async function audit(db:D1Database,req:Request,res:Response,ref:string|nu
   let event=actions[path]??'service'
   const location=res.headers.get('location')
   if(status===429) event='throttled'
+  else if(res.headers.has(refusedHeader)) event+='.blocked'
   else if(status>=400) event+='.failed'
   else if(location){
     const target=new URL(location,req.url)
-    event+=target.searchParams.has('error')?'.error':target.pathname==='/access'?'.blocked':'.redirect'
+    event+=target.searchParams.has('error')?'.error':'.redirect'
   }else event+='.response'
   // Anyone can cause these rows, so sample them per client. Sign-ins, tokens and access changes
   // are recorded by database triggers and are never sampled.

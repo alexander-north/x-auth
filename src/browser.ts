@@ -19,6 +19,9 @@ function setupLogin(): void {
 
   const status = document.getElementById("status");
   const query = new URLSearchParams(window.location.search);
+  // An app's sign-in request lasts ten minutes. Retrying here cannot revive it.
+  const expired = () => query.has("exp") && Number(query.get("exp")) * 1000 < Date.now();
+  const expiredMessage = "This sign-in request has expired. Go back to the app and sign in again.";
   if (query.has("error")) {
     showStatus(status, "We couldn’t complete Google sign-in. Try again or check your access with your administrator.", true);
   }
@@ -42,7 +45,7 @@ function setupLogin(): void {
           return
         }
       }catch{}
-      showStatus(status,"Passkey sign-in didn’t finish. Retry or continue with Google.",true)
+      showStatus(status,expired()?expiredMessage:"Passkey sign-in didn’t finish. Retry or continue with Google.",true)
       passkey.disabled=false
       signIn.disabled=false
     }
@@ -61,7 +64,7 @@ function setupLogin(): void {
     } catch {
       // A failed request leaves the user on this page with the same retry option.
     }
-    showStatus(status, "We couldn’t open Google sign-in. Try again.", true);
+    showStatus(status, expired() ? expiredMessage : "We couldn’t open Google sign-in. Try again.", true);
     signIn.disabled = false;
   });
   signIn.disabled = false;
