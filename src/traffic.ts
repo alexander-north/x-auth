@@ -4,7 +4,7 @@ export const refusedHeader='x-auth-refused'
 export interface Traffic { INTERACTIVE?:RateLimit; PROTOCOL?:RateLimit; AUDIT_LIMIT?:RateLimit }
 
 const actions:Record<string,string>={
-  '/account/connections':'connections','/api/auth/oauth2/status':'delegation.status',
+  '/review':'reviewer', '/account/connections':'connections','/api/auth/oauth2/status':'delegation.status',
   '/health':'health','/admin':'operator','/consent':'consent.view','/account/security':'security',
   '/api/auth/sign-in/social':'google.start','/api/auth/callback/google':'google.return',
   '/api/auth/sign-out':'logout','/api/auth/revoke-other-sessions':'session.endOthers',
@@ -31,7 +31,7 @@ export async function throttle(req:Request,env:Traffic){
   const path=new URL(req.url).pathname
   if(!path.startsWith('/api/auth/') && !Object.hasOwn(actions,path)) return false
   const action=actions[path]??'read'
-  const interactive=action.startsWith('passkey.') || ['operator','connections','security','google.start','consent.reply','logout','session.endOthers'].includes(action)
+  const interactive=action.startsWith('passkey.') || ['operator','reviewer','connections','security','google.start','consent.reply','logout','session.endOthers'].includes(action)
   const bucket=interactive?env.INTERACTIVE:env.PROTOCOL
   if(!bucket) return false
   const key=action+':'+network(req)
