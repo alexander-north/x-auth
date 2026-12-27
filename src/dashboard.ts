@@ -1,3 +1,4 @@
+import type {RegisteredAPI} from './delegation.ts'
 import type {AccessModel} from './admission.ts'
 
 type Person={id:string,email:string,name:string,emailVerified:number,blocked:number,sessions:number,keys:number,last:number|null}
@@ -13,7 +14,7 @@ const field=(name:string,value:string)=>`<input type="hidden" name="${name}" val
 const action=(label:string,op:string,id:string,target:string)=>`<form method="post">${field('client',id)}${field('target',target)}
   <button name="action" value="${op}">${label}</button></form>`
 
-export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false){
+export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false,apis:RegisteredAPI[]=[]){
   const query=new URL(request.url).searchParams
   const offset=Math.max(0,Math.min(1000000,parseInt(query.get('offset')||'0',10)||0))
   const [people,apps,links,events,jobs,summary]=await db.batch([
@@ -43,6 +44,9 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
   const users=people.results as unknown as Person[], clients=apps.results as unknown as App[]
   const access=links.results as unknown as Link[]
   const counts=summary.results[0] as Record<string,number>
+  const delegates=apis.length?(await db.prepare(`SELECT c.clientId,c.name,c.scopes,l.resourceId FROM oauthClientResource l
+    JOIN oauthClient c ON c.clientId=l.clientId WHERE NOT coalesce(c.disabled,0) ORDER BY c.name`)
+    .all<{clientId:string,name:string,scopes:string,resourceId:string}>()).results:[]
   const alerts:string[]=[]
   if(counts.errors) alerts.push('Server errors in the last 15 minutes. Review the event history.')
   if(counts.rejected>=10) alerts.push('Elevated request failures in the last 15 minutes.')
@@ -97,6 +101,19 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
   <section>${cards}<details class="item"><summary>Register an application</summary>
   <p>Use a bare HTTPS origin without a trailing slash. Store the returned secret immediately.</p>
   <form method="post"><input name="name" required placeholder="Application name"><input type="url" required name="origin" placeholder="https://app.example.com"><select name="basePath" aria-label="Callback path"><option value="/auth">/auth/callback</option><option value="/api/xauth">/api/xauth/callback</option></select><select name="model" aria-label="Access mode">${choices()}</select><button name="action" value="create">Register app</button></form></details></section>
+  ${apis.length?`<h2 id="apis">API connections</h2><section>${apis.map(api=>`<details class="item"><summary>${escape(api.name)}</summary>
+    <p>${escape(api.resource)}<br>Website client <code>${escape(api.websiteClientId)}</code></p>
+    ${delegates.filter(c=>c.resourceId===api.resource).map(c=>`<div class="row"><span>${escape(c.name)}
+      <small>Client ID <code>${escape(c.clientId)}</code> · ${escape(JSON.parse(c.scopes).join(' '))}</small></span>
+      ${action('Disable client and end all connections','disable-delegate',c.clientId,api.resource)}</div>`).join('')}
+    <p>Register one client for this API. Choose the permissions it can request and save any returned secret immediately.</p>
+    <form method="post">${field('resource',api.resource)}
+      <input name="name" placeholder="Client name" required>
+      <input name="redirect" type="url" placeholder="Exact HTTPS callback" required>
+      <input name="scope" aria-label="Allowed API scopes" required value="${escape(Object.keys(api.permissions).join(' '))}">
+      <select name="method" aria-label="Client authentication"><option>client_secret_basic</option><option>client_secret_post</option><option>none</option></select>
+      <button name="action" value="delegate">Register API client</button>
+    </form></details>`).join('')}</section>`:''}
   <h2 id="activity">Recent activity</h2><p>Latest 50 events · ${demo?7:30} days of history. Redirects and responses are separate from completed sign-ins and token issuance.</p>
   <section class="scroll"><table><thead><tr><th>Time</th><th>Event</th><th>Application</th><th>Account or reference</th></tr></thead><tbody>${audit}</tbody></table></section></main></html>`,{headers:{'Content-Type':'text/html; charset=utf-8'}})
 }

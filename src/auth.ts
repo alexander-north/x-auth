@@ -2,6 +2,7 @@ import {passkey} from '@better-auth/passkey'
 import {betterAuth} from 'better-auth'
 import {APIError} from 'better-auth/api'
 import {admit} from './admission.ts'
+import {registeredAPIs,validateExchange,type Exchange,type RegisteredAPI} from './delegation.ts'
 import {googleConfirmed,isBlocked,reconcileEmail} from './accounts.ts'
 import {jwt} from 'better-auth/plugins'
 import {oauthProvider} from '@better-auth/oauth-provider'
@@ -16,6 +17,7 @@ export interface Settings extends Branding {
   GOOGLE_CLIENT_SECRET: string
   BETTER_AUTH_SECRET: string
   ADMIN_USER_ID?: string
+  DELEGATED_APIS?: RegisteredAPI[]
 }
 export const scopes = ['openid', 'email', 'profile']
 // Google establishes identity only. Keep the provider account binding but
@@ -28,7 +30,9 @@ async function identityOnly() {
   }}
 }
 
-export function createAuth(env: Settings, database: D1Database, admin = false) {
+export function createAuth(env: Settings, database: D1Database, admin = false, exchange?:Exchange) {
+  const apis=registeredAPIs(env)
+  const apiScopes=apis.flatMap(api=>Object.keys(api.permissions))
   const {name}=branding(env)
   return betterAuth({
     appName: name, baseURL: env.ORIGIN,
@@ -67,19 +71,28 @@ export function createAuth(env: Settings, database: D1Database, admin = false) {
         rpID:new URL(env.ORIGIN).hostname, rpName:env.DEMO_MODE?'XAuth Live Demo':name, origin:env.ORIGIN,
         authenticatorSelection:{userVerification:'required',residentKey:'required'},
       }),
-      jwt({disableSettingJwtHeader:true}),
+      jwt({disableSettingJwtHeader:true,jwks:{keyPairConfigs:[{alg:'RS256'}]}}),
       oauthProvider({
-        loginPage:'/login', consentPage:'/consent', scopes,
-        requireOpenId: true, allowDynamicClientRegistration:false,
+        loginPage:'/login', consentPage:'/consent', scopes:[...scopes,...apiScopes],
+        requireOpenId: !apis.length, allowDynamicClientRegistration:false,
+        enforcePerClientResources:true,
+        advertisedMetadata:{scopes_supported:scopes},
         clientPrivileges: () => admin,
         resourcePrivileges: () => false,
         // The provider validates the stored code's client and PKCE before this
         // hook, and creates access/refresh/ID tokens only after it returns.
         customTokenResponseFields: async ({grantType,user,scopes,verificationValue}) => {
           const clientId=verificationValue?.query.client_id
-          if(grantType!=='authorization_code' || !user || !clientId || !scopes.includes('openid')
-            || await isBlocked(database,user.id) || !await admit(database,clientId,user)){
-            throw new APIError('BAD_REQUEST',{error:'invalid_grant'})
+          const reject=()=>new APIError('BAD_REQUEST',{error:'invalid_grant'})
+          if(grantType!=='authorization_code' || !user || !clientId || !verificationValue ||
+            await isBlocked(database,user.id)) throw reject()
+          if(scopes.includes('openid')){
+            if(exchange?.form.has('resource') || !await admit(database,clientId,user)) throw reject()
+          }else{
+            const resources=verificationValue.resource
+            if(!exchange || resources?.length!==1 || verificationValue.query.scope!==scopes.join(' ') ||
+              !await validateExchange(env,database,exchange,user,verificationValue.sessionId,clientId,resources[0],scopes.join(' ')))
+              throw reject()
           }
           return {}
         },

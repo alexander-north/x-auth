@@ -55,3 +55,9 @@ npx.cmd wrangler d1 execute xauth-example-snapshots --config ops/wrangler.local.
 The reader unwraps an AES key with RSA-OAEP and SHA-256, verifies the AES-GCM tag with the month as associated data, checks relationships in an isolated in-memory database and prints counts. It has no production write path. A successful rehearsal verifies the inventory only.
 
 For a rebuild, recover into a separate environment. Check each provider link and client owner against current evidence. Reconcile subsequent deletions and revocations before any reuse. Leave all uncertain permissions denied. Issue fresh secrets, require sign-in and new passkey enrollment, and validate app-local identity mappings and session revocation before routing traffic to the replacement.
+
+## Delegated access migration
+
+Apply `0006_delegation.sql` before upgrading the issuer and maintenance Workers. It adds temporary grants, one-use decision records, indexes and withdrawal triggers. The scheduled job clears expired rows in batches. The recovery inventory excludes grants, tokens and API links. Recover the private resource configuration separately, register new dedicated clients and reconnect. The live demo keeps delegation disabled.
+
+Leave `DELEGATED_APIS` unset until you have reviewed the [API registrations and validation policy](DELEGATION.md). To retire an API, disable its clients in the dashboard before removing its configuration. This also ends their grants. For rollback, first stop accepting new API requests at the resource, disable the clients and remove the configuration. Leave the additive migration in place. Previously issued JWTs can remain valid offline for five minutes plus any validator clock tolerance.

@@ -17,3 +17,9 @@ Use a disposable local instance and synthetic identities for testing. Include th
 - Responses ask browsers to use HTTPS for one year. Subdomains are not included.
 - Application session revocation, role checks and safe local account linking remain application responsibilities. Never identify a returning account solely by email.
 - Recheck the provider's code exchange and admission ordering on dependency upgrades. Review retention, cookie policies and the public policy pages for your actual deployment.
+
+## Delegated APIs
+
+Each dedicated OAuth client is trusted only for its linked resource and allowed scopes. Only register callbacks owned by the intended client. A public client ID identifies a registration. It does not authenticate the caller. Require a confidential client where a secret can be protected. Review the [validation contract](DELEGATION.md) before enabling API access.
+
+A signed token can outlive issuer withdrawal. Check status on every protected request for immediate enforcement, fail closed on errors and keep the API responsible for ownership and action checks. Recheck PKCE ordering, resource binding, consent continuation, signing key selection and introspection when upgrading the provider.

@@ -6,13 +6,15 @@ import {createAuth,type Settings} from './auth.ts'
 import {admit} from './admission.ts'
 import {admin} from './admin.ts'
 import {renderPage} from './ui.ts'
+import {active,authorizeAPI,connections,consentContext,decide,delegation,finishExchange,invalid,
+  registeredAPIs,repeated,type Exchange} from './delegation.ts'
 
 interface Env extends Settings,Traffic { DB:D1Database; ASSETS:Fetcher }
 const pages=['/','/login','/account','/privacy','/terms']
 const api=new Set([...keyRoutes,
   'sign-in/social','callback/google','get-session','list-sessions','revoke-other-sessions','sign-out',
   'jwks','.well-known/openid-configuration','.well-known/oauth-authorization-server',
-  'oauth2/authorize','oauth2/consent','oauth2/token','oauth2/userinfo','oauth2/revoke',
+  'oauth2/status','oauth2/authorize','oauth2/consent','oauth2/token','oauth2/userinfo','oauth2/revoke',
   'oauth2/end-session','oauth2/end-session/confirm','oauth2/introspect','error'
 ])
 const html=(body:string,status=200)=>new Response(body,{status,headers:{'content-type':'text/html; charset=utf-8'}})
@@ -56,11 +58,12 @@ async function route(request:Request,env:Env) {
   if(url.origin!==env.ORIGIN) return forbidden()
   if(!['GET','POST'].includes(request.method)) return new Response(null,{status:405})
   if(path==='/ui.js') return env.ASSETS.fetch(request)
+  const apis=registeredAPIs(env)
   if(pages.includes(path)){
-    return html(renderPage(path,{brand:env,supportEmail:env.SUPPORT_EMAIL,demo:!!env.DEMO_MODE,workspace:env.DEMO_WORKSPACE}))
+    return html(renderPage(path,{brand:env,supportEmail:env.SUPPORT_EMAIL,demo:!!env.DEMO_MODE,workspace:env.DEMO_WORKSPACE,delegation:!!apis.length}))
   }
   const metadata=path==='/.well-known/oauth-authorization-server/api/auth'
-  if(!metadata && path!=='/account/security' && path!=='/health' && path!=='/admin' && path!=='/consent' &&
+  if(!metadata && path!=='/account/connections' && path!=='/account/security' && path!=='/health' && path!=='/admin' && path!=='/consent' &&
     !(path.startsWith('/api/auth/') && api.has(path.slice(10)))) return new Response('Not found',{status:404})
   if(path.startsWith('/api/auth/') && browserPosts.has(path.slice(10))){
     if(request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}})
@@ -71,10 +74,42 @@ async function route(request:Request,env:Env) {
   if(!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.DB || !(env.BETTER_AUTH_SECRET?.length>=32))
     return new Response('Service unavailable',{status:503})
   if(path==='/health'){
-    await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts LIMIT 1').first()
+    await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts'+(apis.length?',delegated_grants,delegated_decisions':'')+' LIMIT 1').first()
     return Response.json({ok:true})
   }
-  const auth=createAuth(env,env.DB)
+  const oauth='/api/auth/oauth2/'
+  const form=request.method==='POST' && request.headers.get('content-type')?.split(';')[0]==='application/x-www-form-urlencoded'
+  const exchange:Exchange|undefined=path===oauth+'token' && form?
+    {form:new URLSearchParams(await request.clone().text())}:undefined
+  if(path===oauth+'status'){
+    if(!apis.length || !form || url.search) return invalid()
+    const token=request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1]??''
+    const p=new URLSearchParams(await request.text())
+    if(!token || repeated(p) || !p.get('resource')) return invalid()
+    return Response.json({active:await active(env,token,p.get('resource')!)})
+  }
+  const auth=createAuth(env,env.DB,false,exchange)
+  if(path==='/account/connections') return apis.length?connections(request,env,auth):new Response(null,{status:404})
+  if(path===oauth+'authorize'){
+    if(url.searchParams.has('resource')) return authorizeAPI(request,env,auth)
+    if(apis.length && !url.searchParams.get('scope')?.split(' ').includes('openid')) return invalid('invalid_scope')
+  }
+  if(exchange){
+    const p=exchange.form
+    if(p.has('resource') && (repeated(p) || !apis.some(a=>a.resource===p.get('resource')))) return invalid('invalid_target')
+    return finishExchange(env.DB,exchange,await auth.handler(request))
+  }
+  if(path===oauth+'introspect'){
+    const formBody=form?await request.clone().text():''
+    const result=await auth.handler(request)
+    if(!result.ok) return result
+    const info=await result.clone().json<{active:boolean,jti?:string,aud?:string}>()
+    if(info.active && info.jti){
+      const token=new URLSearchParams(formBody).get('token')
+      if(!token || !info.aud || !await active(env,token,info.aud)) return Response.json({active:false})
+    }
+    return result
+  }
   if(path==='/account/security'||keyRoutes.includes(path.slice(10))) return security(request,env,auth)
   if(path==='/api/auth/error') return Response.redirect(env.ORIGIN+'/login?error=signin',303)
   if(path==='/api/auth/get-session'||path==='/api/auth/list-sessions'){
@@ -89,7 +124,15 @@ async function route(request:Request,env:Env) {
     const info=await response.json<{session:DisplaySession,user:{name:string,email:string}}|null>()
     return Response.json(info?{session:display(info.session),user:{name:info.user.name,email:info.user.email}}:null,{headers})
   }
-  if(metadata) return oauthProviderAuthServerMetadata(auth)(request)
+  if(metadata || path==='/api/auth/.well-known/oauth-authorization-server'){
+    const result=await oauthProviderAuthServerMetadata(auth)(request)
+    if(!apis.length || !result.ok) return result
+    const info=await result.json<Record<string,unknown>>()
+    // MCP uses OAuth discovery. Leave the separate website OIDC document intact.
+    return Response.json({...info,scopes_supported:[...new Set(apis.flatMap(api=>Object.keys(api.permissions)))],
+      grant_types_supported:['authorization_code'],token_endpoint_auth_methods_supported:['client_secret_basic','client_secret_post','none'],
+      delegated_status_endpoint:env.ORIGIN+oauth+'status'})
+  }
   if(path==='/api/auth/oauth2/consent'){
     const proof=request.headers.get('X-Auth-Consent')
     if(!proof || request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
@@ -99,8 +142,13 @@ async function route(request:Request,env:Env) {
         Object.keys(body).some(k=>k!=='accept' && k!=='oauth_query')) return forbidden()
     const session=await auth.api.getSession({headers:request.headers})
     if(!session) return forbidden()
-    const binding=await consentBinding(env.BETTER_AUTH_SECRET,session.session.id,body.oauth_query)
+    const params=new URLSearchParams(body.oauth_query)
+    const link=params.has('resource')?await delegation(env,params):null
+    if(params.has('resource') && !link) return forbidden()
+    const binding=await consentBinding(env.BETTER_AUTH_SECRET,session.session.id,
+      link?consentContext(body.oauth_query,link):body.oauth_query)
     if(!await binding.verify(proof)) return forbidden()
+    if(link) return decide(env,link,session.user,session.session.id,params,body.accept,()=>auth.handler(request))
     // Better Auth still verifies the provider signature and expiry before saving consent.
     const result=await auth.handler(request)
     if(result.ok && !body.accept){
@@ -122,21 +170,24 @@ async function route(request:Request,env:Env) {
     const query=new URLSearchParams([...params].filter(([key])=>signed.has(key)))
     if(!await verifyOAuthQueryParams(query.toString(),(await auth.$context).secret)) return forbidden()
     const id=query.get('client_id'), destination=query.get('redirect_uri')
-    if(['client_id','redirect_uri','scope'].some(key=>query.getAll(key).length>1)) return forbidden()
+    if(['client_id','redirect_uri','scope','resource'].some(key=>query.getAll(key).length>1)) return forbidden()
     if(!id || !destination || query.has('claims')) return forbidden()
     const client=await auth.api.getOAuthClientPublic({headers:request.headers,query:{client_id:id}})
-    if(!await admit(env.DB,id,user)){
-      const model=await env.DB.prepare('SELECT model FROM app_access_models WHERE client_id=?').bind(id).first<string>('model')
+    const link=query.has('resource')?await delegation(env,query):null
+    if(query.has('resource') && !link) return forbidden()
+    const website=link?.api.websiteClientId??id
+    if(!await admit(env.DB,website,user)){
+      const model=await env.DB.prepare('SELECT model FROM app_access_models WHERE client_id=?').bind(website).first<string>('model')
       // Keep the signed request so another account can finish it. Reloading checks access again.
       const page=html(renderPage('/consent',{brand:env,demo:!!env.DEMO_MODE,refusal:{pending:model==='request',email:user.email,
         applicationName:client.client_name??undefined,switchAccount:'/login?'+query}}),403)
       page.headers.set(refusedHeader,'1')
       return page
     }
-    const binding=await consentBinding(env.BETTER_AUTH_SECRET,session.session.id,query.toString())
+    const binding=await consentBinding(env.BETTER_AUTH_SECRET,session.session.id,link?consentContext(query.toString(),link):query.toString())
     const proof=await binding.sign()
     return html(renderPage('/consent',{brand:env,demo:!!env.DEMO_MODE,consent:{proof,email:user.email,clientId:id,applicationName:client.client_name??undefined,
-      destination:new URL(destination).host,scopes:(query.get('scope')||'').split(' ')}}))
+      api:link?.api,destination:new URL(destination).host,scopes:(query.get('scope')||'').split(' ')}}))
   }
   return auth.handler(request)
 }
