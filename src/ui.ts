@@ -70,7 +70,7 @@ function consentPage(consent: PageOptions["consent"], name: string, reviewer=fal
     </div>
   </form>` : ""
   return `<h1>${reviewer?'Sample account access':'Approve app access'}</h1>
-    <p class="intro">${reviewer?'Use the shared sample account only. Other reviewers can see its drafts. This does not sign you into the website.':'Review the app and the information it wants to access.'}</p>
+    <p class="intro">${reviewer?'Use sample data only. Anyone sharing this login can see its drafts. This does not sign you into the website.':'Review the app and the information it wants to access.'}</p>
     <dl class="details"><dt>${reviewer?'Account':'Signed in as'}</dt><dd>${escapeHtml(consent.email)}</dd>${application}
       ${consent.api?`<dt>Destination API</dt><dd>${escapeHtml(consent.api.name)}<br>${escapeHtml(consent.api.resource)}</dd>`:''}
       <dt>App ID</dt><dd>${escapeHtml(consent.clientId)}</dd>

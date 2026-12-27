@@ -14,7 +14,7 @@ const field=(name:string,value:string)=>`<input type="hidden" name="${name}" val
 const action=(label:string,op:string,id:string,target:string)=>`<form method="post">${field('client',id)}${field('target',target)}
   <button name="action" value="${op}">${label}</button></form>`
 
-export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false,apis:RegisteredAPI[]=[]){
+export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false,apis:RegisteredAPI[]=[],reviewers?:{legacy?:string}){
   const query=new URL(request.url).searchParams
   const offset=Math.max(0,Math.min(1000000,parseInt(query.get('offset')||'0',10)||0))
   const [people,apps,links,events,jobs,summary]=await db.batch([
@@ -44,9 +44,36 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
   const users=people.results as unknown as Person[], clients=apps.results as unknown as App[]
   const access=links.results as unknown as Link[]
   const counts=summary.results[0] as Record<string,number>
-  const delegates=apis.length?(await db.prepare(`SELECT c.clientId,c.name,c.scopes,l.resourceId FROM oauthClientResource l
+  const delegates=apis.length?(await db.prepare(`SELECT c.clientId,c.name,c.scopes,c.redirectUris,l.resourceId FROM oauthClientResource l
     JOIN oauthClient c ON c.clientId=l.clientId WHERE NOT coalesce(c.disabled,0) ORDER BY c.name`)
-    .all<{clientId:string,name:string,scopes:string,resourceId:string}>()).results:[]
+    .all<{clientId:string,name:string,scopes:string,redirectUris:string,resourceId:string}>()).results:[]
+  const reviewerRows=reviewers && !stale?(await db.prepare(`SELECT r.subject,r.username,r.clientId,r.resource,r.redirectUri,
+    r.scopes,r.generation,r.disabled,c.name FROM reviewer_accounts r JOIN oauthClient c ON c.clientId=r.clientId
+    ORDER BY c.name,r.username`).all<{subject:string,username:string,clientId:string,resource:string,redirectUri:string,
+      scopes:string,generation:string,disabled:number,name:string}>()).results:[]
+  const passwordField='<label>New password <input type="password" name="reviewPassword" autocomplete="new-password" required minlength="24" maxlength="128" pattern="[!-~]{24,128}"></label>'
+  const reviewerPanel=reviewers && !stale?`<h2 id="reviewers">Sample reviewers</h2>
+    <section><p>Use a unique password from your password manager (24–128 printable ASCII characters without spaces). Save it before submitting. Each login has one client and its own private data.</p>
+    ${reviewers.legacy && !reviewerRows.some(r=>r.subject===reviewers.legacy)?
+      '<form method="post"><button name="action" value="reviewer-import">Import the configured reviewer and keep its connection</button></form>':''}
+    ${reviewerRows.map(r=>`<details class="item"><summary>${escape(r.username)} · ${escape(r.name)}${r.disabled?' · Disabled':''}</summary>
+      <p><code>${escape(r.clientId)}</code><br>${escape(r.resource)}<br>${escape(r.redirectUri)}<br>${escape(JSON.parse(r.scopes).join(' '))}</p>
+      <form method="post">${field('target',r.subject)}${field('generation',r.generation)}${passwordField}
+        <button name="action" value="reviewer-rotate">${r.disabled?'Set password and enable':'Rotate password and end access'}</button></form>
+      ${r.disabled?'':`<form method="post">${field('target',r.subject)}${field('generation',r.generation)}
+        <button name="action" value="reviewer-disable">Disable reviewer and revoke access</button></form>`}
+    </details>`).join('')}
+    <details class="item"><summary>Add a reviewer</summary>
+    <p>Choose a directory client. Check the exact callback and requested permissions. The API must enforce sample ownership and account type.</p>
+    ${delegates.map(c=>`<details class="item"><summary>${escape(c.name)} · <code>${escape(c.clientId)}</code></summary>
+      <p>${escape(c.resourceId)}<br>${escape(JSON.parse(c.redirectUris)[0])}</p>
+      <form method="post">${field('client',c.clientId)}${field('resource',c.resourceId)}${field('redirect',JSON.parse(c.redirectUris)[0])}
+        <label>Login <input name="username" autocomplete="off" required minlength="3" maxlength="80"></label>${passwordField}
+        <label>API scopes <input name="scope" required value="${escape(JSON.parse(c.scopes).filter((s:string)=>s!=='offline_access').join(' '))}"></label>
+        ${JSON.parse(c.scopes).includes('offline_access')?'<label><input type="checkbox" name="offline" value="1"> Allow renewal with explicit consent</label>':''}
+        <button name="action" value="reviewer-create">Create reviewer</button>
+      </form></details>`).join('')}
+    </details></section>`:''
   const alerts:string[]=[]
   if(counts.errors) alerts.push('Server errors in the last 15 minutes. Review the event history.')
   if(counts.rejected>=10) alerts.push('Elevated request failures in the last 15 minutes.')
@@ -115,6 +142,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
       <select name="method" aria-label="Client authentication"><option>client_secret_basic</option><option>client_secret_post</option><option>none</option></select>
       <button name="action" value="delegate">Register API client</button>
     </form></details>`).join('')}</section>`:''}
+  ${reviewerPanel}
   <h2 id="activity">Recent activity</h2><p>Latest 50 events · ${demo?7:30} days of history. Redirects and responses are separate from completed sign-ins and token issuance.</p>
   <section class="scroll"><table><thead><tr><th>Time</th><th>Event</th><th>Application</th><th>Account or reference</th></tr></thead><tbody>${audit}</tbody></table></section></main></html>`,{headers:{'Content-Type':'text/html; charset=utf-8'}})
 }

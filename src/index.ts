@@ -1,5 +1,5 @@
 import {review,reviewLink} from './reviewer.ts'
-import {isReviewer} from './reviewer-policy.ts'
+import {isReviewer,reviewersEnabled} from './reviewer-policy.ts'
 import {branding} from './branding.ts'
 import {security,keyRoutes} from './security.ts'
 import {audit,bounded,refusedHeader,throttle,type Traffic} from './traffic.ts'
@@ -78,6 +78,7 @@ async function route(request:Request,env:Env) {
   if(path==='/health'){
     await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts LIMIT 1').first()
     if(apis.length) await env.DB.prepare('SELECT refresh_hash FROM delegated_grants,delegated_decisions LIMIT 1').first()
+    if(reviewersEnabled(env)) await env.DB.prepare('SELECT generation FROM reviewer_accounts LIMIT 1').first()
     return Response.json({ok:true})
   }
   const oauth='/api/auth/oauth2/'
@@ -94,8 +95,8 @@ async function route(request:Request,env:Env) {
   }
   const oauthMetadata=metadata || path==='/api/auth/.well-known/oauth-authorization-server'
   const discovery=oauthMetadata || path==='/api/auth/.well-known/openid-configuration'
+  if(path==='/review') return review(request,env)
   const auth=createAuth(env,env.DB,false,{exchange,discovery})
-  if(path==='/review') return review(request,env,auth)
   // A reviewer session is only usable inside the server-side consent call.
   const session=request.headers.has('cookie')?await auth.api.getSession({headers:request.headers}):null
   if(session && isReviewer(session.user.id)) return forbidden()

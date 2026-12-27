@@ -36,7 +36,7 @@ test('0006 upgrades populated 0005 without granting API access or changing websi
   }finally{db.close()}
 })
 
-test('0007 preserves existing one-shot approvals and cannot promote them to offline access',async()=>{
+test('0007 and 0008 preserve existing one-shot approvals and cannot promote them to offline access',async()=>{
   const {DatabaseSync}=await import('node:sqlite')
   const db=new DatabaseSync(':memory:')
   const apply=file=>db.exec(readFileSync(new URL('../migrations/'+file+'.sql',import.meta.url),'utf8'))
@@ -59,6 +59,9 @@ test('0007 preserves existing one-shot approvals and cannot promote them to offl
     assert.equal(row.refresh_hash,null)
     assert.equal(row.family,null)
     assert.equal(row.session_id,'s')
+    apply('0008_reviewers')
+    assert.deepEqual(db.prepare('SELECT * FROM delegated_grants').get(),row)
+    assert.equal(db.prepare('SELECT count(*) n FROM reviewer_accounts').get().n,0)
     db.exec('DELETE FROM session')
     assert.equal(db.prepare('SELECT count(*) n FROM delegated_grants').get().n,0)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
