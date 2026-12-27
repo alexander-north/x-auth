@@ -582,3 +582,200 @@ test('public clients can disconnect with the latest refresh credential',async t=
   assert.equal((await refresh(next.refresh_token)).status,400)
   assert.ok(await db.prepare("SELECT 1 FROM audit WHERE event='delegation.refreshed'").first())
 })
+
+// The reviewer never receives a session. Keep all credentials in this disposable fixture.
+async function reviewFixture(t){
+  const f=await issuer(t)
+  const {hashPassword}=await import('better-auth/crypto')
+  const password=randomBytes(32).toString('base64url')
+  const directory=await f.register(resource)
+  const policy={subject:'reviewer_'+randomBytes(16).toString('hex'),username:'sample',
+    passwordHash:await hashPassword(password),clientId:directory.client_id,websiteClientId:f.site.client_id,
+    redirectUri:redirect,resource,scopes:[read,'recipes.write','offline_access']}
+  f.settings.INTERACTIVE={limit:async()=>({success:true})}
+  const set=changes=>{ f.settings.REVIEWER_ACCESS=JSON.stringify({...policy,...changes}) }
+  set({})
+  await setAccessModel(f.db,f.site.client_id,'public')
+  const begin=async(overrides={},browser={})=>{
+    const flow=await f.start({client_id:policy.clientId,scope:offline,...overrides},browser)
+    const html=await (await f.send(flow.location,{headers:browser})).text()
+    const url=new URL('/review'+flow.location.search,ORIGIN)
+    const page=await f.send(url,{headers:browser})
+    const form=await page.text()
+    const proof=form.match(/data-proof="([^"]+)"/)?.[1]
+    const submit=(values={},headers={},target=url)=>f.send(target,{method:'POST',
+      headers:{...browser,origin:ORIGIN,'content-type':'application/json','X-Auth-Consent':proof,...headers},
+      body:JSON.stringify({username:policy.username,password,accept:true,...values})})
+    return {flow,html,url,page,form,submit}
+  }
+  const approve=async(overrides={},browser={})=>{
+    const {flow,html,form,submit,page}=await begin(overrides,browser)
+    assert.equal(page.status,200)
+    assert.match(html,/Use the sample reviewer account/)
+    assert.match(form,/Sign in and allow access/)
+    assert.ok(form.includes(permissions[read]))
+    const reply=await submit()
+    assert.equal(reply.status,200)
+    assert.equal(reply.headers.has('set-cookie'),false)
+    const dest=new URL((await reply.json()).url)
+    assert.equal(dest.origin+dest.pathname,redirect)
+    assert.equal(dest.searchParams.get('iss'),f.endpoint)
+    assert.equal(dest.searchParams.get('state'),flow.params.get('state'))
+    const code=dest.searchParams.get('code')
+    assert.ok(code)
+    const redeem=(changes={})=>f.send(f.metadata.token_endpoint,{method:'POST',body:new URLSearchParams({
+      grant_type:'authorization_code',client_id:directory.client_id,redirect_uri:redirect,resource,code,code_verifier:flow.verifier,...changes})})
+    return {redeem,submit}
+  }
+  const check=async token=>(await f.send(f.metadata.delegated_status_endpoint,{method:'POST',
+    headers:{authorization:'Bearer '+token},body:new URLSearchParams({resource})})).json()
+  const renew=token=>f.refresh(token,{client_id:policy.clientId})
+  return {...f,policy,set,begin,approveReview:approve,check,renew}
+}
+
+test('reviewer password and explicit consent give delegated access without browser sign-in',async t=>{
+  const {approveReview,check,validate,renew,db,headers,user,policy,send,endpoint,issue,list}=await reviewFixture(t)
+  const {redeem,submit}=await approveReview()
+  const result=await redeem()
+  assert.equal(result.status,200)
+  const token=await result.json()
+  assert.ok(token.refresh_token && !token.id_token)
+  assert.equal((await validate(token.access_token)).sub,policy.subject)
+  assert.equal((await validate(token.access_token)).scope,offline)
+  assert.deepEqual(await check(token.access_token),{active:true,account_type:'reviewer'})
+  assert.equal((await submit()).status,403)
+  const rotated=await renew(token.refresh_token)
+  assert.equal(rotated.status,200)
+  const next=await rotated.json()
+  assert.deepEqual(await check(next.access_token),{active:true,account_type:'reviewer'})
+  assert.deepEqual(await check(token.access_token),{active:false})
+  assert.equal((await renew(token.refresh_token)).status,400)
+  assert.deepEqual(await check(next.access_token),{active:false})
+  const normal=await issue()
+  assert.deepEqual(await check(normal.access_token),{active:true,account_type:'user'})
+  const directoryUser=await issue({client_id:policy.clientId})
+  assert.deepEqual(await check(directoryUser.access_token),{active:true,account_type:'user'})
+  assert.equal((await validate(directoryUser.access_token)).sub,user.id)
+  const expanded=await approveReview({scope:both+' offline_access'},headers)
+  const write=await (await expanded.redeem()).json()
+  assert.equal((await validate(write.access_token)).scope,both+' offline_access')
+  assert.equal((await validate(write.access_token)).sub,policy.subject)
+  assert.deepEqual(await check(directoryUser.access_token),{active:true,account_type:'user'})
+  assert.equal((await list()).connections.length,2)
+  assert.equal((await (await send(endpoint+'/get-session',{headers})).json()).user.email,user.email)
+  assert.equal(await (await send(endpoint+'/get-session')).json(),null)
+  assert.equal(await db.prepare('SELECT count(*) n FROM account WHERE userId=?').bind(policy.subject).first('n'),0)
+})
+
+test('reviewer access is opt-in and pinned to one signed directory flow',async t=>{
+  const {settings,policy,client,begin,set,send,user,issue,check}=await reviewFixture(t)
+  const flow=await begin()
+  const privateFlow=await begin({client_id:client.client_id})
+  assert.doesNotMatch(privateFlow.html,/Use the sample reviewer account/)
+  assert.equal(privateFlow.page.status,403)
+  assert.equal((await send('/review')).status,403)
+  assert.equal((await send('/review?client_id='+policy.clientId)).status,403)
+  for(const change of [{redirectUri:redirect+'/'},{resource:second},{websiteClientId:'other'},
+    {subject:user.id},{passwordHash:'invalid'},{scopes:[read]},{scopes:['openid']}]){
+    set(change)
+    assert.equal((await send(flow.url)).status,403)
+  }
+  settings.REVIEWER_ACCESS='{'
+  assert.equal((await send(flow.url)).status,403)
+  delete settings.REVIEWER_ACCESS
+  assert.equal((await send(flow.url)).status,403)
+  assert.doesNotMatch(await (await send(flow.flow.location)).text(),/Use the sample reviewer account/)
+  assert.deepEqual(await check((await issue()).access_token),{active:true,account_type:'user'})
+  set({})
+  for(const [key,value] of Object.entries({redirect_uri:redirect+'/',state:'changed',scope:both,resource:second,
+    code_challenge:pkce().challenge,code_challenge_method:'plain',response_type:'token',exp:'1'})){
+    const url=new URL(flow.url)
+    url.searchParams.set(key,value)
+    assert.equal((await send(url)).status,403,key)
+  }
+  assert.equal((await send(flow.url+'&client_id='+policy.clientId)).status,403)
+  delete settings.INTERACTIVE
+  assert.equal((await send(flow.url)).status,403)
+  settings.INTERACTIVE={limit:async({key})=>({success:!key.startsWith('reviewer:')})}
+  assert.equal((await flow.submit()).status,429)
+})
+
+test('reviewer consent rejects wrong credentials, changed requests, cross-origin approval and replay after denial',async t=>{
+  const {begin,db,policy,set}=await reviewFixture(t)
+  const {submit,page,flow}=await begin()
+  assert.equal(page.headers.get('cache-control'),'no-store')
+  assert.equal(page.headers.has('set-cookie'),false)
+  assert.equal((await submit({username:'other'})).status,403)
+  assert.equal((await submit({password:randomBytes(32).toString('hex')})).status,403)
+  assert.equal((await submit({accept:'yes'})).status,403)
+  assert.equal((await submit({scope:both})).status,403)
+  assert.equal((await submit({},{origin:'https://other.example.org'})).status,403)
+  assert.equal((await submit({},{'X-Auth-Consent':''})).status,403)
+  assert.equal((await submit({},{},(await begin()).url)).status,403)
+  set({username:'changed'})
+  assert.equal((await submit({username:'changed'})).status,403)
+  set({})
+  const refusal=await submit({accept:false,username:undefined,password:undefined})
+  assert.equal(refusal.status,200)
+  const target=new URL((await refusal.json()).url)
+  assert.equal(target.origin+target.pathname,redirect)
+  assert.equal(target.searchParams.get('error'),'access_denied')
+  assert.equal(target.searchParams.get('state'),flow.params.get('state'))
+  assert.equal(target.searchParams.has('code'),false)
+  assert.equal((await submit()).status,403)
+  assert.equal(await db.prepare('SELECT count(*) n FROM session WHERE userId=?').bind(policy.subject).first('n'),0)
+  assert.equal(await db.prepare('SELECT count(*) n FROM delegated_grants').first('n'),0)
+})
+
+test('reviewer is never a website or account session and cannot claim private admission',async t=>{
+  const {approveReview,begin,db,site,policy,auth,send,endpoint,settings,check}=await reviewFixture(t)
+  const {admit}=await import('../src/admission.ts')
+  const {makeSignature}=await import('better-auth/crypto')
+  const {redeem}=await approveReview({scope:read})
+  const issued=await (await redeem()).json()
+  assert.ok(issued.access_token && !issued.refresh_token)
+  assert.equal(await admit(db,site.client_id,{id:policy.subject,email:'',emailVerified:false}),false)
+  const token=await db.prepare('SELECT token FROM session WHERE userId=?').bind(policy.subject).first('token')
+  const ctx=await auth.$context
+  const cookie=ctx.authCookies.sessionToken.name+'='+encodeURIComponent(token+'.'+await makeSignature(token,settings.BETTER_AUTH_SECRET))
+  for(const path of ['/admin','/account/security','/account/connections',endpoint+'/get-session',
+    endpoint+'/list-sessions',endpoint+'/passkey/generate-register-options',endpoint+'/oauth2/authorize']){
+    assert.equal((await send(path,{headers:{cookie}})).status,403,path)
+  }
+  await setAccessModel(db,site.client_id,'private')
+  assert.deepEqual(await check(issued.access_token),{active:false})
+  assert.equal((await (await begin()).submit()).status,403)
+})
+
+test('reviewer grants fail closed on policy rotation, revocation, blocking and removal',async t=>{
+  const {approveReview,begin,policy,db,check,renew,settings,set,send,metadata,issue}=await reviewFixture(t)
+  const {hashPassword}=await import('better-auth/crypto')
+  const rotate=async()=>set({passwordHash:await hashPassword(randomBytes(32).toString('hex'))})
+  const normal=await issue()
+  const pending=await approveReview()
+  await rotate()
+  assert.equal((await pending.redeem()).status,400)
+  set({})
+  const tokens=async()=> (await (await approveReview()).redeem()).json()
+  const ended=async token=>{
+    assert.deepEqual(await check(token.access_token),{active:false})
+    assert.equal((await renew(token.refresh_token)).status,400)
+    assert.deepEqual(await check(normal.access_token),{active:true,account_type:'user'})
+  }
+  const issued=await tokens()
+  await rotate()
+  await ended(issued)
+  set({})
+  const revoked=await tokens()
+  assert.ok((await send(metadata.revocation_endpoint,{method:'POST',body:new URLSearchParams({
+    client_id:policy.clientId,token:revoked.refresh_token,token_type_hint:'refresh_token'})})).ok)
+  await ended(revoked)
+  const blocked=await tokens()
+  await blockAccount(db,policy.subject)
+  assert.equal((await begin()).page.status,403)
+  await unblockAccount(db,policy.subject)
+  await ended(blocked)
+  const removed=await tokens()
+  delete settings.REVIEWER_ACCESS
+  await ended(removed)
+})

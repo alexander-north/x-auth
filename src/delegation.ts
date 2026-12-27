@@ -1,4 +1,5 @@
 import type {Auth,Settings} from './auth.ts'
+import {isReviewer,newGrantId,reviewerGrant,reviewerMatches} from './reviewer-policy.ts'
 import {admit} from './admission.ts'
 import {isBlocked} from './accounts.ts'
 import {branding} from './branding.ts'
@@ -101,16 +102,29 @@ export function consentContext(query:string,connection:Connection){
   return JSON.stringify(['delegation',query,link,name,api])
 }
 
+export function destination(link:Connection){
+  return {client:link.client,website:link.api.websiteClientId,resource:link.api.resource,redirect:link.redirect,scope:link.scope}
+}
+
+async function admitted(env:Env,link:Connection,user:User){
+  if(!isReviewer(user.id)) return admit(env.DB,link.api.websiteClientId,user)
+  if(reviewerMatches(env,destination(link))?.subject!==user.id) return false
+  // No invitation claiming or access requests for a synthetic subject.
+  return !!await env.DB.prepare(`SELECT 1 FROM app_access_models a WHERE a.client_id=? AND
+    (a.model='public' OR EXISTS(SELECT 1 FROM app_subject_grants WHERE client_id=a.client_id AND subject=?))`)
+    .bind(link.api.websiteClientId,user.id).first()
+}
+
 export async function decide(env:Env,connection:Connection,user:User,session:string,query:URLSearchParams,
   accept:boolean,submit:()=>Promise<Response>){
   const db=env.DB
-  if(accept && (await isBlocked(db,user.id) || !await admit(db,connection.api.websiteClientId,user)))
+  if(accept && (await isBlocked(db,user.id) || !await admitted(env,connection,user)))
     return invalid('access_denied')
   // Consume both approvals and refusals once. A replay cannot restore a revoked grant.
-  const signature=query.get('sig')?.replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+  const signature=query.get('sig')?.replace(/[ +]/g,'-').replaceAll('/','_').replace(/=+$/,'')
   if(!signature) return invalid()
   const used=await db.prepare('INSERT OR IGNORE INTO delegated_decisions VALUES(?,unixepoch()+600)')
-    .bind(await digest(JSON.stringify([session,signature]))).run()
+    .bind(await digest(JSON.stringify([isReviewer(user.id)?user.id:session,signature]))).run()
   if(!used.meta.changes) return invalid()
   const response=await submit()
   if(!response.ok) return response
@@ -132,7 +146,7 @@ export async function decide(env:Env,connection:Connection,user:User,session:str
     ON CONFLICT(link_id,subject) DO UPDATE SET id=excluded.id,website=excluded.website,
       session_id=excluded.session_id,scope=excluded.scope,code_hash=excluded.code_hash,token_hash=NULL,expires=excluded.expires,
       family=excluded.family,max_expires=excluded.max_expires,refresh_hash=NULL,refreshing=0,access_expires=NULL`)
-    .bind(crypto.randomUUID(),link,api.websiteClientId,user.id,session,scope,await digest(code),family,maxLifetime,session,user.id,user.id).run()
+    .bind(await newGrantId(env,user.id),link,api.websiteClientId,user.id,session,scope,await digest(code),family,maxLifetime,session,user.id,user.id).run()
   return saved.meta.changes ? response : invalid('invalid_grant')
 }
 
@@ -150,11 +164,11 @@ export async function validateExchange(env:Settings,db:D1Database,exchange:Excha
     (p.has('scope') && p.get('scope')!==scope)) return false
   const params=new URLSearchParams({client_id:client,resource,scope,redirect_uri:p.get('redirect_uri')??''})
   const link=await delegation({...env,DB:db},params)
-  if(!link || !await admit(db,link.api.websiteClientId,user)) return false
+  if(!link || !await admitted({...env,DB:db},link,user)) return false
   const grant=await db.prepare(`SELECT id FROM delegated_grants WHERE code_hash=? AND link_id=? AND subject=?
     AND session_id=? AND scope=? AND website=? AND expires>unixepoch()`)
     .bind(await digest(p.get('code')!),link.link,user.id,session,scope,link.api.websiteClientId).first<string>('id')
-  if(!grant) return false
+  if(!grant || !await reviewerGrant(env,user.id,grant,destination(link))) return false
   exchange.grant=grant
   exchange.offline=scope.split(' ').includes('offline_access')
   return true
@@ -184,7 +198,8 @@ export async function validateRefresh(env:Settings,db:D1Database,exchange:Exchan
     [...scopes].sort().join(' ')!==grant.scope.split(' ').sort().join(' ')) return false
   const link=await delegation({...env,DB:db},new URLSearchParams({client_id:grant.clientId,resource:grant.resourceId,
     scope:grant.scope,redirect_uri:JSON.parse(grant.redirectUris)[0]}))
-  if(!link || link.api.websiteClientId!==grant.website) return false
+  if(!link || link.api.websiteClientId!==grant.website ||
+    !await reviewerGrant(env,user.id,grant.id,destination(link))) return false
 
   // Serialize even requests that both passed the provider's initial lookup.
   // A second use of the same authenticated credential ends just this family.
@@ -231,7 +246,7 @@ export async function finishExchange(db:D1Database,exchange:Exchange,result:Resp
 export async function active(env:Env,token:string,resource:string,refresh=false){
   const api=registeredAPIs(env).find(a=>a.resource===resource)
   if(!api || !token) return false
-  const row=await env.DB.prepare(`SELECT g.scope,c.scopes FROM delegated_grants g
+  const row=await env.DB.prepare(`SELECT g.id,g.subject,g.scope,c.scopes,c.redirectUris,l.clientId FROM delegated_grants g
     LEFT JOIN session s ON s.id=g.session_id AND s.userId=g.subject AND unixepoch(s.expiresAt)>unixepoch()
     JOIN oauthClientResource l ON l.id=g.link_id
     JOIN oauthClient c ON c.clientId=l.clientId
@@ -243,8 +258,13 @@ export async function active(env:Env,token:string,resource:string,refresh=false)
       AND (g.refresh_hash IS NOT NULL OR s.id IS NOT NULL) AND g.website=? AND l.resourceId=? AND json_extract(l.metadata,'$.website')=g.website
       AND NOT coalesce(c.disabled,0) AND NOT coalesce(w.disabled,0) AND NOT coalesce(r.disabled,0)
       AND ${allowed}`)
-    .bind(await (refresh?providerHash(token):digest(token)),api.websiteClientId,resource).first<{scope:string,scopes:string}>()
-  return !!row && validScope(api,row.scope) && row.scope.split(' ').every(s=>JSON.parse(row.scopes).includes(s))
+    .bind(await (refresh?providerHash(token):digest(token)),api.websiteClientId,resource).first<{
+      id:string,subject:string,scope:string,scopes:string,redirectUris:string,clientId:string
+    }>()
+  if(!row || !validScope(api,row.scope) || !row.scope.split(' ').every(s=>JSON.parse(row.scopes).includes(s))) return false
+  if(!isReviewer(row.subject)) return 'user'
+  return await reviewerGrant(env,row.subject,row.id,{client:row.clientId,resource,website:api.websiteClientId,
+    redirect:JSON.parse(row.redirectUris)[0],scope:row.scope})?'reviewer':false
 }
 
 export async function connections(request:Request,env:Env,auth:Auth){

@@ -6,6 +6,7 @@ export interface PageOptions {
   supportEmail?: string;
   demo?: boolean;
   delegation?: boolean;
+  review?: string;
   workspace?: string;
   consent?: {
     proof: string;
@@ -45,7 +46,7 @@ function status(id = "status"): string {
   return `<p class="status" id="${id}" role="status" aria-live="polite"></p>`;
 }
 
-function consentPage(consent: PageOptions["consent"], name: string): string {
+function consentPage(consent: PageOptions["consent"], name: string, reviewer=false): string {
   if (!consent) {
     return `<h1>We couldn’t verify this request</h1>
       <p class="intro">Return to the app and start the sign-in process again.</p>
@@ -60,21 +61,29 @@ function consentPage(consent: PageOptions["consent"], name: string): string {
     ? `<dt>App name</dt><dd>${escapeHtml(consent.applicationName)}</dd>`
     : "";
 
-  return `<h1>Approve app access</h1>
-    <p class="intro">Review the app and the information it wants to access.</p>
-    <dl class="details"><dt>Signed in as</dt><dd>${escapeHtml(consent.email)}</dd>${application}
+  const credentials = reviewer ? `<form id="review-login" method="post" data-proof="${escapeHtml(consent.proof)}">
+    <label>Reviewer login<input name="username" required maxlength="80" autocomplete="username"></label>
+    <label>Password<input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>
+    <div class="actions">
+      <button type="submit" class="button primary" disabled>Sign in and allow access ${arrow}</button>
+      <button type="button" class="button secondary" id="decline-review" disabled>Deny</button>
+    </div>
+  </form>` : ""
+  return `<h1>${reviewer?'Sample account access':'Approve app access'}</h1>
+    <p class="intro">${reviewer?'Use the shared sample account only. Other reviewers can see its drafts. This does not sign you into the website.':'Review the app and the information it wants to access.'}</p>
+    <dl class="details"><dt>${reviewer?'Account':'Signed in as'}</dt><dd>${escapeHtml(consent.email)}</dd>${application}
       ${consent.api?`<dt>Destination API</dt><dd>${escapeHtml(consent.api.name)}<br>${escapeHtml(consent.api.resource)}</dd>`:''}
       <dt>App ID</dt><dd>${escapeHtml(consent.clientId)}</dd>
       <dt>You’ll return to</dt><dd>${escapeHtml(consent.destination)}</dd>
     </dl>
     ${consent.api?`<p>${consent.scopes.includes('offline_access')
       ?'This connection stays active after sign-out. It ends after 30 days without renewal or 90 days from approval.'
-      :'Allow access for five minutes.'} This replaces the previous permissions for this connection. You can revoke access from your account.</p>`:''}
+      :'Allow access for five minutes.'} This replaces the previous permissions for this connection. ${reviewer?'Disconnect the app to revoke access.':'You can revoke access from your account.'}</p>`:''}
     ${scopes ? `<h2>Permissions</h2><ul class="permission-list">${scopes}</ul>` : ""}
-    <div class="actions">
+    ${credentials || `<div class="actions">
       <button class="button primary" type="button" id="approve" data-proof="${escapeHtml(consent.proof)}" disabled>Allow access ${arrow}</button>
       <button class="button secondary" type="button" id="deny" disabled>Deny</button>
-    </div>
+    </div>`}
     ${status()}`;
 }
 
@@ -200,7 +209,9 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   const pages = pageContent(options, name, short);
   const wordmark = name.startsWith(short + " ")
     ? `${short} <span class="brand-sub">${name.slice(short.length+1)}</span>` : name;
-  const page = path === "/consent"
+  const page = path === "/review"
+    ? {title:"Sample account",body:consentPage(options.consent,name,true)}
+    : path === "/consent"
     ? options.refusal
       ? { title: options.refusal.pending ? "Access pending" : "Access denied", body: refusalPage(options.refusal) }
       : { title: "App consent", body: consentPage(options.consent, name) }
@@ -215,7 +226,7 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   const xauth = short === "XAuth";
   const reading = path === "/privacy" || path === "/terms";
   const title = path === "/" ? page.title : `${page.title} · ${name}`;
-  const script = ["/login", "/consent", "/account"].includes(path) && !options.refusal
+  const script = ["/login", "/consent", "/account", "/review"].includes(path) && !options.refusal
     ? '<script type="module" src="/ui.js"></script>'
     : "";
 
@@ -237,7 +248,8 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   </header>
   <main class="wrap" id="main" tabindex="-1">
     <div class="panel${reading ? " reading" : ""}">
-      <div class="panel-content">${body}</div>
+      <div class="panel-content">${body}
+        ${options.review?`<p><a class="account-link" href="${escapeHtml(options.review)}">Use the sample reviewer account</a></p>`:''}</div>
       ${reading ? "" : `<div class="panel-art" aria-hidden="true">
         <div class="orbit orbit-outer"></div>
         <div class="orbit orbit-inner"></div>
@@ -315,6 +327,8 @@ const styles = `
   .permission-list { margin: 0 0 1.3rem; padding-inline-start: 1.25rem; }
   .permission-list li { padding-block: .2rem; overflow-wrap: anywhere; }
   .account-section { border-block-start: 1px solid var(--border); padding-block: 1.25rem; }
+  #review-login label { display:block; font-weight:600; margin-top:1rem; }
+  #review-login input { display:block; width:100%; padding:.65rem; font:inherit; border:1px solid #8996a7; border-radius:.45rem; margin-top:.3rem; }
   #connections { overflow-wrap: anywhere; }
   .account-section .details { margin-bottom: 0; }
   .session-list { list-style: none; padding: 0; margin: 0 0 .75rem; }

@@ -217,7 +217,38 @@ async function setupAccount(): Promise<void> {
   await refreshSessions();
 }
 
+function setupReview(){
+  const form=document.querySelector<HTMLFormElement>('#review-login')
+  if(!form) return
+  const buttons=form.querySelectorAll('button')
+  const busy=(value:boolean)=>buttons.forEach(button=>button.disabled=value)
+  const submit=async(accept:boolean)=>{
+    busy(true)
+    const data=new FormData(form)
+    try{
+      const result=await fetch(location.pathname+location.search,{
+        method:'POST',credentials:'omit',redirect:'error',
+        headers:{'Content-Type':'application/json','X-Auth-Consent':form.dataset.proof!},
+        body:JSON.stringify(accept?{accept,username:data.get('username'),password:data.get('password')}:{accept})
+      })
+      if(!result.ok) throw Error()
+      const {url}=await result.json() as {url:string}
+      location.assign(url)
+    }catch{
+      form.reset()
+      showStatus(document.getElementById('status'),'Could not continue. Check your reviewer login or restart from the app.',true)
+      busy(false)
+    }
+  }
+  form.onsubmit=event=>{event.preventDefault();void submit(true)}
+  document.getElementById('decline-review')!.onclick=()=>void submit(false)
+  busy(false)
+}
+
 switch (window.location.pathname) {
+  case "/review":
+    setupReview()
+    break;
   case "/login":
     setupLogin();
     break;

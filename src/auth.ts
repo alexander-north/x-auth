@@ -1,6 +1,7 @@
 import {passkey} from '@better-auth/passkey'
 import {betterAuth} from 'better-auth'
 import {APIError} from 'better-auth/api'
+import {isReviewer} from './reviewer-policy.ts'
 import {admit} from './admission.ts'
 import {registeredAPIs,validateExchange,validateRefresh,idleLifetime,type Exchange,type RegisteredAPI} from './delegation.ts'
 import {googleConfirmed,isBlocked,reconcileEmail} from './accounts.ts'
@@ -18,6 +19,7 @@ export interface Settings extends Branding {
   BETTER_AUTH_SECRET: string
   ADMIN_USER_ID?: string
   DELEGATED_APIS?: RegisteredAPI[]
+  REVIEWER_ACCESS?: string
 }
 export const scopes = ['openid', 'email', 'profile']
 // Google establishes identity only. Keep the provider account binding but
@@ -51,7 +53,7 @@ export function createAuth(env: Settings, database: D1Database, admin = false,
           return false
       }}},
       session:{create:{before:async (session,ctx)=>{
-        if(await isBlocked(database,session.userId))
+        if(isReviewer(session.userId) || await isBlocked(database,session.userId))
           throw new APIError('FORBIDDEN',{code:'ACCOUNT_BLOCKED',message:'This account is blocked.'})
         if(ctx?.path==='/passkey/verify-authentication' && !await googleConfirmed(database,session.userId))
           throw new APIError('FORBIDDEN',{code:'GOOGLE_SIGN_IN_REQUIRED',message:'Sign in with Google to continue.'})

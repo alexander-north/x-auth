@@ -1,3 +1,5 @@
+import {isReviewer} from './reviewer-policy.ts'
+
 export type AccessModel = 'public' | 'private' | 'invite' | 'request';
 
 type AdmissionUser = { id: string; email: string; emailVerified: boolean };
@@ -99,7 +101,7 @@ export async function listPendingRequests(db: D1Database, clientId: string) {
 }
 
 export async function admit(db: D1Database, clientId: string, user: AdmissionUser): Promise<boolean> {
-  if (!user.id) return false;
+  if (!user.id || isReviewer(user.id)) return false;
 
   const access = await db.prepare(`
     SELECT model,
