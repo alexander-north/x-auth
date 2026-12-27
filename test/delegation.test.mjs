@@ -100,6 +100,23 @@ async function issuer(t){
   return {...f,settings,send,admin,site,client,metadata,register,start,consent,approve,issue,status,list,revoke,validate,refresh}
 }
 
+test('API signing keys do not change website ID token discovery',async t=>{
+  const {send,settings,endpoint,issue,validate}=await issuer(t)
+  const check=async()=>{
+    for(const url of [endpoint+'/.well-known/openid-configuration',endpoint+'/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-authorization-server/api/auth']){
+      const doc=await (await send(url)).json()
+      assert.deepEqual(doc.id_token_signing_alg_values_supported,['EdDSA'])
+    }
+  }
+  await check()
+  const token=await issue()
+  assert.equal((await validate(token.access_token)).aud,resource)
+  await check()
+  delete settings.DELEGATED_APIS
+  await check()
+})
+
 test('API-only code, discovery, signature and current connection',async t=>{
   const {send,metadata,client,endpoint,user,approve,status,validate,list,revoke}=await issuer(t)
   assert.equal(metadata.issuer,endpoint)

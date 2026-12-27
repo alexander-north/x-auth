@@ -30,7 +30,8 @@ async function identityOnly() {
   }}
 }
 
-export function createAuth(env: Settings, database: D1Database, admin = false, exchange?:Exchange) {
+export function createAuth(env: Settings, database: D1Database, admin = false,
+  {exchange,discovery=false}:{exchange?:Exchange,discovery?:boolean}={}) {
   const apis=registeredAPIs(env)
   const apiScopes=apis.flatMap(api=>Object.keys(api.permissions))
   const {name}=branding(env)
@@ -71,7 +72,9 @@ export function createAuth(env: Settings, database: D1Database, admin = false, e
         rpID:new URL(env.ORIGIN).hostname, rpName:env.DEMO_MODE?'XAuth Live Demo':name, origin:env.ORIGIN,
         authenticatorSelection:{userVerification:'required',residentKey:'required'},
       }),
-      jwt({disableSettingJwtHeader:true,jwks:{keyPairConfigs:[{alg:'RS256'}]}}),
+      // The provider advertises every extra signing algorithm for ID tokens.
+      // RS256 is for API access tokens only. Keep it out of discovery responses.
+      jwt({disableSettingJwtHeader:true,jwks:discovery?undefined:{keyPairConfigs:[{alg:'RS256'}]}}),
       oauthProvider({
         loginPage:'/login', consentPage:'/consent', scopes:apis.length?[...scopes,...apiScopes,'offline_access']:scopes,
         refreshTokenExpiresIn:idleLifetime,refreshTokenReuseInterval:0,

@@ -89,7 +89,9 @@ async function route(request:Request,env:Env) {
     if(!token || repeated(p) || !p.get('resource')) return invalid()
     return Response.json({active:await active(env,token,p.get('resource')!)})
   }
-  const auth=createAuth(env,env.DB,false,exchange)
+  const oauthMetadata=metadata || path==='/api/auth/.well-known/oauth-authorization-server'
+  const discovery=oauthMetadata || path==='/api/auth/.well-known/openid-configuration'
+  const auth=createAuth(env,env.DB,false,{exchange,discovery})
   if(path==='/account/connections') return apis.length?connections(request,env,auth):new Response(null,{status:404})
   if(path===oauth+'authorize'){
     if(url.searchParams.has('resource')) return authorizeAPI(request,env,auth)
@@ -128,7 +130,7 @@ async function route(request:Request,env:Env) {
     const info=await response.json<{session:DisplaySession,user:{name:string,email:string}}|null>()
     return Response.json(info?{session:display(info.session),user:{name:info.user.name,email:info.user.email}}:null,{headers})
   }
-  if(metadata || path==='/api/auth/.well-known/oauth-authorization-server'){
+  if(oauthMetadata){
     const result=await oauthProviderAuthServerMetadata(auth)(request)
     if(!apis.length || !result.ok) return result
     const info=await result.json<Record<string,unknown>>()
