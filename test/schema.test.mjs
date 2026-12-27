@@ -35,3 +35,32 @@ test('0006 upgrades populated 0005 without granting API access or changing websi
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })
+
+test('0007 preserves existing one-shot approvals and cannot promote them to offline access',async()=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  const apply=file=>db.exec(readFileSync(new URL('../migrations/'+file+'.sql',import.meta.url),'utf8'))
+  try{
+    for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation']) apply(file)
+    db.exec(`INSERT INTO user(id,email,emailVerified,name,createdAt,updatedAt)
+        VALUES('subject','cook@example.org',1,'Cook',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      INSERT INTO session(id,userId,token,createdAt,updatedAt,expiresAt)
+        VALUES('s','subject','fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,datetime('now','+1 day'));
+      INSERT INTO app_access_models VALUES('web','public');
+      INSERT INTO oauthClient(id,clientId,redirectUris) VALUES('assistant','assistant','[]');
+      INSERT INTO oauthResource(id,identifier,name) VALUES('api','https://api.example.org','API');
+      INSERT INTO oauthClientResource(id,clientId,resourceId) VALUES('link','assistant','https://api.example.org');
+      INSERT INTO delegated_grants(id,link_id,website,subject,session_id,scope,token_hash,expires)
+        VALUES('existing','link','web','subject','s','recipes.read','fixture-hash',unixepoch()+300);`)
+    apply('0007_delegated_refresh')
+    const row=db.prepare('SELECT * FROM delegated_grants').get()
+    assert.equal(row.access_expires,row.expires)
+    assert.equal(row.token_hash,'fixture-hash')
+    assert.equal(row.refresh_hash,null)
+    assert.equal(row.family,null)
+    assert.equal(row.session_id,'s')
+    db.exec('DELETE FROM session')
+    assert.equal(db.prepare('SELECT count(*) n FROM delegated_grants').get().n,0)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
+})

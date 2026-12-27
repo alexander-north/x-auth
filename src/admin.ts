@@ -41,14 +41,16 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}, sig
       const redirect=field('redirect'), name=field('name'), scope=field('scope'), method=field('method')
       if(!api || !name || name.length>100 || !exactHttps(redirect) || redirect.includes('?') || !permitted(api,scope) ||
         (method!=='none' && method!=='client_secret_basic' && method!=='client_secret_post')) return invalid()
+      const offline=field('offline')==='1'
       const website=await db.prepare(`SELECT 1 FROM oauthClient c JOIN app_access_models a ON a.client_id=c.clientId
         WHERE c.clientId=? AND NOT coalesce(c.disabled,0) AND coalesce(c.subjectType,'public')='public'`)
         .bind(api.websiteClientId).first()
       if(!website) return invalid()
       const auth=createAuth(env,db,true)
       const client=await auth.api.adminCreateOAuthClient({headers:request.headers,body:{
-        client_name:name,redirect_uris:[redirect],scope,require_pkce:true,
-        token_endpoint_auth_method:method,grant_types:['authorization_code'],response_types:['code'],subject_type:'public'
+        client_name:name,redirect_uris:[redirect],scope:offline?scope+' offline_access':scope,require_pkce:true,
+        token_endpoint_auth_method:method,grant_types:offline?['authorization_code','refresh_token']:['authorization_code'],
+        response_types:['code'],subject_type:'public'
       }})
       // An unlinked client has neither API access nor website admission.
       await db.batch([

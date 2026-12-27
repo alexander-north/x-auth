@@ -31,8 +31,8 @@ async function issuer(t){
   await grantAccess(db,site.client_id,user.id)
   settings.DELEGATED_APIS=[{resource,name:'Cookbook API',websiteClientId:site.client_id,permissions},
     {resource:second,name:'Second API',websiteClientId:site.client_id,permissions}]
-  const register=async (api,method='none')=>{
-    const res=await admin({action:'delegate',resource:api,name:'Example Assistant',redirect,method,scope:both})
+  const register=async (api,method='none',offline='1')=>{
+    const res=await admin({action:'delegate',resource:api,name:'Example Assistant',redirect,method,scope:both,offline})
     assert.equal(res.status,200,'registration')
     return res.json()
   }
@@ -86,13 +86,18 @@ async function issuer(t){
     assert.equal(res.status,200)
     return (await res.json()).active
   }
+  const refresh=(token,changes={},auth={})=>{
+    const body=new URLSearchParams({grant_type:'refresh_token',refresh_token:token,resource,client_id:client.client_id})
+    for(const [key,value] of Object.entries(changes)) value===null?body.delete(key):body.set(key,value)
+    return send(metadata.token_endpoint,{method:'POST',headers:auth,body})
+  }
   const list=async(own=headers)=>(await send('/account/connections',{headers:{...own,'X-XAuth':'1'}})).json()
   const revoke=(data,own=headers)=>send('/account/connections',{method:'POST',headers:{...own,'X-XAuth':'1','content-type':'application/json'},
     body:JSON.stringify({session:data.session,id:data.connections[0].id})})
   const validate=(token,api=resource,skew=0)=>oauth.validateJwtAccessToken(metadata,
     new Request(api,{headers:{authorization:'Bearer '+token}}),api,
     {signingAlgorithms:['RS256'],[oauth.clockTolerance]:0,[oauth.clockSkew]:skew,[oauth.customFetch]:send})
-  return {...f,settings,send,admin,site,client,metadata,register,start,consent,approve,issue,status,list,revoke,validate}
+  return {...f,settings,send,admin,site,client,metadata,register,start,consent,approve,issue,status,list,revoke,validate,refresh}
 }
 
 test('API-only code, discovery, signature and current connection',async t=>{
@@ -101,7 +106,8 @@ test('API-only code, discovery, signature and current connection',async t=>{
   assert.equal(metadata.jwks_uri,endpoint+'/jwks')
   assert.equal(metadata.registration_endpoint,undefined)
   assert.deepEqual(metadata.code_challenge_methods_supported,['S256'])
-  assert.deepEqual(metadata.scopes_supported,Object.keys(permissions))
+  assert.deepEqual(metadata.scopes_supported,[...Object.keys(permissions),'offline_access'])
+  assert.ok(metadata.grant_types_supported.includes('refresh_token'))
   assert.ok(metadata.token_endpoint_auth_methods_supported.includes('none'))
   const {redeem,html,reply}=await approve()
   for(const text of ['Cookbook API','Example Assistant',resource,permissions[read]]) assert.ok(html.includes(text),text)
@@ -300,7 +306,7 @@ test('website SDK and delegated JWT share the same issuer and subject, revocatio
   assert.equal((await revoke(await list())).status,204)
   assert.equal((await session()).sub,claims.sub)
   assert.ok((await (await send(endpoint+'/get-session',{headers})).json()).user)
-  const flow=await start({scope:both},{})
+  const flow=await start({scope:both+' offline_access'},{})
   assert.equal(flow.location.pathname,'/login')
   const query=flow.location.search.slice(1)
   const google=await send(endpoint+'/sign-in/social',{method:'POST',headers:{origin:ORIGIN,'content-type':'application/json'},
@@ -329,4 +335,233 @@ test('a dedicated client can be limited to read and withdrawn without disabling 
   delete settings.DELEGATED_APIS
   assert.equal((await start({client_id:client.client_id})).response.status,400)
   assert.doesNotMatch(await (await send('/account')).text(),/connections-panel/)
+})
+
+const offline=read+' offline_access'
+test('offline approval renews across logout, rotates once and detects replay',async t=>{
+  const {approve,validate,refresh,list,send,headers,endpoint,status,db}=await issuer(t)
+  const {redeem,html}=await approve({scope:offline})
+  assert.match(html,/after sign-out/)
+  assert.match(html,/30 days/)
+  assert.match(html,/90 days/)
+  const res=await redeem()
+  assert.equal(res.status,200,'offline code exchange')
+  const first=await res.json()
+  assert.ok(first.refresh_token)
+  assert.equal(first.expires_in,300)
+  assert.equal(first.id_token,undefined)
+  const claims=await validate(first.access_token)
+  assert.equal(claims.scope,offline)
+  const grants=await list()
+  assert.equal(grants.connections.length,1)
+  assert.ok(grants.connections[0].expires>Math.floor(Date.now()/1000)+29*86400)
+  assert.equal((await send(endpoint+'/sign-out',{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'})).status,200)
+  assert.equal(await db.prepare('SELECT count(*) n FROM session').first('n'),0)
+  assert.equal(await status(first.access_token),true)
+  const renewed=await refresh(first.refresh_token)
+  assert.equal(renewed.status,200,'refresh after logout')
+  const next=await renewed.json()
+  assert.ok(next.refresh_token && next.refresh_token!==first.refresh_token)
+  assert.equal((await validate(next.access_token)).sub,claims.sub)
+  assert.equal(await status(next.access_token),true)
+  assert.equal(await status(first.access_token),false)
+  assert.equal((await refresh(first.refresh_token)).status,400)
+  assert.equal(await status(next.access_token),false)
+  assert.equal((await refresh(next.refresh_token)).status,400)
+})
+
+test('offline access needs both client permission and consent for an API scope',async t=>{
+  const {register,issue,start,headers,send,endpoint,status,settings,site}=await issuer(t)
+  const online=await register(resource,'none','0')
+  assert.equal((await start({client_id:online.client_id,scope:offline})).response.status,400)
+  for(const scope of ['offline_access',offline+' offline_access',offline+' email']){
+    assert.equal((await start({scope})).response.status,400)
+  }
+  const website=await start({client_id:site.client_id,redirect_uri:'https://cookbook.example.com/auth/callback',
+    scope:'openid offline_access'})
+  website.params.delete('resource')
+  const attempt=await send(endpoint+'/oauth2/authorize?'+website.params,{headers})
+  assert.equal(new URL(attempt.headers.get('location'),ORIGIN).searchParams.get('error'),'invalid_scope')
+  const sessionOnly=await issue()
+  assert.equal(sessionOnly.refresh_token,undefined)
+  assert.equal((await send(endpoint+'/sign-out',{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'})).status,200)
+  assert.equal(await status(sessionOnly.access_token),false)
+  const discovery=await (await send(endpoint+'/.well-known/openid-configuration')).json()
+  assert.ok(!discovery.scopes_supported.includes('offline_access'))
+  delete settings.DELEGATED_APIS
+  const off=await (await send('/.well-known/oauth-authorization-server/api/auth')).json()
+  assert.ok(!off.scopes_supported.includes('offline_access'))
+})
+
+test('refresh preserves the original resource, client, subject and permissions',async t=>{
+  const {register,issue,validate,refresh,status,site,settings,db}=await issuer(t)
+  const other=await register(second)
+  const initial=await issue({scope:offline})
+  const token=initial.refresh_token
+  const caller=await validate(initial.access_token)
+  for(const bad of [{resource:second},{resource:resource+'/'},{resource:''},{client_id:other.client_id},
+    {client_id:site.client_id},{scope:both+' offline_access'},{scope:read},{scope:'offline_access'}]){
+    assert.ok([400,401].includes((await refresh(token,bad)).status))
+  }
+  assert.equal(await status(initial.access_token),true)
+  const renewed=await refresh(token,{resource:null})
+  assert.equal(renewed.status,200)
+  const next=await renewed.json(), claims=await validate(next.access_token)
+  assert.equal(claims.scope,offline)
+  assert.equal(claims.aud,caller.aud)
+  assert.equal(claims.client_id,caller.client_id)
+  assert.equal(claims.sub,caller.sub)
+  assert.ok(claims.jti!==caller.jti)
+  assert.equal(next.expires_in,300)
+  const storage=await db.prepare('SELECT token FROM oauthRefreshToken').all()
+  assert.equal(storage.results.some(r=>[token,next.refresh_token].includes(r.token)),false)
+  settings.DELEGATED_APIS[0]={...settings.DELEGATED_APIS[0],permissions:{'recipes.write':'Write only'}}
+  assert.equal((await refresh(next.refresh_token)).status,400)
+  assert.equal(await status(next.access_token),false)
+})
+
+test('access expiry permits renewal, 30 days idle and 90 days absolute require new consent',async t=>{
+  const {issue,refresh,status,list,db}=await issuer(t)
+  const now=()=>Math.floor(Date.now()/1000)
+  const row=()=>db.prepare('SELECT expires,max_expires FROM delegated_grants').first()
+  const first=await issue({scope:offline})
+  const start=await row()
+  assert.ok(Math.abs(start.max_expires-now()-90*86400)<30)
+  assert.ok(Math.abs(start.expires-now()-30*86400)<30)
+  await db.prepare('UPDATE delegated_grants SET access_expires=unixepoch()-1,expires=unixepoch()+60').run()
+  assert.equal(await status(first.access_token),false)
+  const rotated=await refresh(first.refresh_token)
+  assert.equal(rotated.status,200)
+  const next=await rotated.json(), renewed=await row()
+  assert.equal(renewed.max_expires,start.max_expires)
+  assert.ok(Math.abs(renewed.expires-now()-30*86400)<30)
+  await db.prepare('UPDATE delegated_grants SET max_expires=unixepoch()+600').run()
+  const final=await refresh(next.refresh_token)
+  assert.equal(final.status,200)
+  const last=await final.json(), capped=await row()
+  assert.equal(capped.expires,capped.max_expires)
+  await db.prepare('UPDATE delegated_grants SET max_expires=unixepoch()+120').run()
+  assert.equal((await refresh(last.refresh_token)).status,400)
+  await db.prepare('UPDATE delegated_grants SET max_expires=unixepoch()-1,expires=unixepoch()-1').run()
+  assert.equal(await status(last.access_token),false)
+  assert.equal((await refresh(last.refresh_token)).status,400)
+  const idle=await issue({scope:offline})
+  await db.prepare('UPDATE delegated_grants SET expires=unixepoch()-1').run()
+  assert.equal((await refresh(idle.refresh_token)).status,400)
+  assert.deepEqual((await list()).connections,[])
+})
+
+test('revocation and the operator controls cut off refresh and active tokens, without resurrection',async t=>{
+  const {issue,refresh,db,site,user,list,revoke,status,admin,client}=await issuer(t)
+  for(const end of [
+    async()=>assert.equal((await revoke(await list())).status,204),
+    async()=>{await revokeAccess(db,site.client_id,user.id);await grantAccess(db,site.client_id,user.id)},
+    async()=>assert.equal((await admin({action:'disable-delegate',client:client.client_id,target:resource})).status,303)
+  ]){
+    const tokens=await issue({scope:offline})
+    const current=await (await refresh(tokens.refresh_token)).json()
+    assert.equal(await status(current.access_token),true)
+    await end()
+    assert.equal(await status(current.access_token),false)
+    assert.equal((await refresh(current.refresh_token)).ok,false)
+    assert.equal(await db.prepare('SELECT count(*) AS n FROM oauthRefreshToken').first('n'),0)
+  }
+})
+
+test('blocking a user ends all offline families across resources even after unblock',async t=>{
+  const {register,db,user,issue,status,refresh}=await issuer(t)
+  const other=await register(second)
+  const a=await issue({scope:offline})
+  const b=await issue({scope:offline,client_id:other.client_id,resource:second})
+  await blockAccount(db,user.id)
+  await unblockAccount(db,user.id)
+  assert.equal(await status(a.access_token),false)
+  assert.equal(await status(b.access_token,second),false)
+  assert.equal((await refresh(a.refresh_token)).status,400)
+  assert.equal((await refresh(b.refresh_token,{resource:second,client_id:other.client_id})).status,400)
+})
+
+test('concurrent refresh reuse closes the family and cannot mint two successors',async t=>{
+  const {issue,refresh,status,db}=await issuer(t)
+  const initial=await issue({scope:offline})
+  const results=await Promise.all([refresh(initial.refresh_token),refresh(initial.refresh_token)])
+  assert.ok(results.every(r=>[200,400].includes(r.status)))
+  assert.ok(results.filter(r=>r.ok).length<=1)
+  for(const res of results) if(res.ok){
+    const token=await res.json()
+    assert.equal(await status(token.access_token),false)
+    assert.equal((await refresh(token.refresh_token)).status,400)
+  }
+  assert.equal(await status(initial.access_token),false)
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM oauthRefreshToken').first('n'),0)
+})
+
+test('confidential refresh and authenticated refresh revocation use the registered client',async t=>{
+  const {register,send,metadata,approve,refresh,status}=await issuer(t)
+  const {client_id,client_secret}=await register(resource,'client_secret_basic')
+  const auth={authorization:'Basic '+btoa(client_id+':'+client_secret)}
+  const {redeem}=await approve({client_id,scope:offline})
+  const initial=await (await redeem({client_id:null},auth)).json()
+  assert.ok(initial.refresh_token)
+  assert.equal((await refresh(initial.refresh_token,{client_id})).ok,false)
+  const response=await refresh(initial.refresh_token,{client_id:null},auth)
+  assert.equal(response.status,200)
+  const next=await response.json()
+  const inspect=async token=>(await (await send(metadata.introspection_endpoint,{method:'POST',headers:auth,
+    body:new URLSearchParams({token,token_type_hint:'refresh_token'})})).json()).active
+  assert.equal(await inspect(next.refresh_token),true)
+  assert.equal(await inspect(initial.refresh_token),false)
+  const revoke=await send(metadata.revocation_endpoint,{method:'POST',headers:auth,
+    body:new URLSearchParams({token:next.refresh_token,token_type_hint:'refresh_token'})})
+  assert.equal(revoke.ok,true)
+  assert.equal(await inspect(next.refresh_token),false)
+  assert.equal(await status(next.access_token),false)
+  assert.equal((await refresh(next.refresh_token,{client_id:null},auth)).status,400)
+})
+
+test('withdrawing during rotation prevents delivery of either credential',async t=>{
+  const {issue,refresh,status,db}=await issuer(t)
+  const first=await issue({scope:offline})
+  // Simulate withdrawal between provider issuance and the final grant check.
+  await db.prepare(`CREATE TRIGGER withdraw_in_flight AFTER INSERT ON oauthRefreshToken BEGIN
+    DELETE FROM delegated_grants WHERE family=NEW.authorizationCodeId;
+  END`).run()
+  const result=await refresh(first.refresh_token)
+  assert.equal(result.status,400)
+  const response=await result.json()
+  assert.ok(!response.access_token && !response.refresh_token)
+  assert.equal(await status(first.access_token),false)
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM oauthRefreshToken').first('n'),0)
+})
+
+test('refusal leaves renewal intact and a fresh approval replaces only the old family',async t=>{
+  const {issue,refresh,consent,start,status,validate}=await issuer(t)
+  const first=await issue({scope:offline})
+  const expanded=both+' offline_access'
+  const {reply}=await consent(await start({scope:expanded}))
+  assert.equal((await reply(false)).status,200)
+  const current=await (await refresh(first.refresh_token)).json()
+  assert.equal((await validate(current.access_token)).scope,offline)
+  const second=await issue({scope:expanded})
+  assert.equal(await status(current.access_token),false)
+  assert.equal((await refresh(first.refresh_token)).status,400)
+  assert.equal((await refresh(current.refresh_token)).status,400)
+  assert.equal(await status(second.access_token),true)
+  const next=await refresh(second.refresh_token)
+  assert.equal(next.status,200)
+  assert.equal((await validate((await next.json()).access_token)).scope,expanded)
+})
+
+test('public clients can disconnect with the latest refresh credential',async t=>{
+  const {issue,refresh,send,metadata,client,status,db}=await issuer(t)
+  const issued=await issue({scope:offline})
+  const result=await refresh(issued.refresh_token,{scope:'offline_access '+read})
+  assert.equal(result.status,200)
+  const next=await result.json()
+  const revoke=await send(metadata.revocation_endpoint,{method:'POST',
+    body:new URLSearchParams({client_id:client.client_id,token:next.refresh_token,token_type_hint:'refresh_token'})})
+  assert.equal(revoke.ok,true)
+  assert.equal(await status(next.access_token),false)
+  assert.equal((await refresh(next.refresh_token)).status,400)
+  assert.ok(await db.prepare("SELECT 1 FROM audit WHERE event='delegation.refreshed'").first())
 })

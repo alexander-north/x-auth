@@ -111,6 +111,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
       <input name="name" placeholder="Client name" required>
       <input name="redirect" type="url" placeholder="Exact HTTPS callback" required>
       <input name="scope" aria-label="Allowed API scopes" required value="${escape(Object.keys(api.permissions).join(' '))}">
+      <label><input type="checkbox" name="offline" value="1"> Allow refresh tokens with explicit offline consent</label>
       <select name="method" aria-label="Client authentication"><option>client_secret_basic</option><option>client_secret_post</option><option>none</option></select>
       <button name="action" value="delegate">Register API client</button>
     </form></details>`).join('')}</section>`:''}

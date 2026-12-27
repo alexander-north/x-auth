@@ -4,7 +4,7 @@ An API can let a client use a signed-in person's account for specific actions. E
 
 ## Register the API and client
 
-1. Apply [migration 0006](OPERATIONS.md#delegated-access-migration) before upgrading both Workers. Keep the existing website registration, issuer, keys and callbacks. The website must use public subjects, as created by the dashboard.
+1. Apply [migrations 0006 and 0007](OPERATIONS.md#delegated-access-migration) before upgrading both Workers. Keep the existing website registration, issuer, keys and callbacks. The website must use public subjects, as created by the dashboard.
 2. Add the following property under `vars` in your private Worker configuration. Substitute the actual website client ID from **Applications**. Leave the property unset to keep delegation disabled. The demo always disables it.
 
 ```json
@@ -24,9 +24,10 @@ An API can let a client use a signed-in person's account for specific actions. E
 ```
 
 3. In **Operations → API connections**, choose **Cookbook API**. Register a dedicated client such as **Example Assistant**, the exact callback `https://client.example.org/connect`, allowed scopes `recipes.read recipes.write` and the agreed authentication method. The callback must be under the intended client's control. Use canonical HTTPS URIs without credentials, wildcards, queries or fragments. Register the API on a separate origin from the issuer. A trailing slash changes the resource.
-4. Configure the client with the returned ID and, for confidential clients, its one-time secret. Use `client_secret_basic` or `client_secret_post` for a confidential client, or `none` for a public client. S256 PKCE is mandatory for all three. Register separate clients for different APIs, environments or callbacks. A client can be restricted to a subset of the API's permissions. Disable a client on the dashboard to end its connections. Register a replacement to restore access.
+4. For a persistent connection, check **Allow refresh tokens with explicit offline consent** at registration. Keep `offline_access` out of the API permissions map and the registration's API scopes field. The checkbox adds that scope and the refresh grant to the dedicated client. Older registrations retain their original capabilities.
+5. Configure the client with the returned ID and, for confidential clients, its one-time secret. Use `client_secret_basic` or `client_secret_post` for a confidential client, or `none` for a public client. S256 PKCE is mandatory for all three. Register separate clients for different APIs, environments or callbacks. A client can be restricted to a subset of the API's permissions. Disable a client on the dashboard to end its connections. Register a replacement to restore access.
 
-For ChatGPT, use a predefined client and copy the exact redirect and authentication method from the integration setup privately. Dynamic registration and client metadata URL registration are disabled. Test the actual host's scope request before launch. XAuth publishes API scopes in OAuth discovery and preserves the website's separate OpenID discovery. Clients that automatically add identity scopes must use the API-only flow. This flow does not support email-based workspace domain checks. See [OpenAI authentication](https://developers.openai.com/plugins/build/auth).
+For ChatGPT, use a predefined client and copy the exact redirect and authentication method from the integration setup privately. Dynamic registration and client metadata URL registration are disabled. Enable refresh at registration, then verify that the host requests `offline_access` and replaces each refresh token. If the app cached older discovery metadata, follow [OpenAI's custom MCP setup guidance](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) to refresh its configuration. Test the actual host's scope request before launch. XAuth publishes API scopes in OAuth discovery and preserves the website's separate OpenID discovery. Clients that automatically add identity scopes must use the API-only flow. This flow does not support email-based workspace domain checks. See [OpenAI authentication](https://developers.openai.com/plugins/build/auth).
 
 ## Discovery and client flow
 
@@ -35,12 +36,29 @@ For issuer `https://auth.example.com/api/auth`, fetch [RFC 8414](https://www.rfc
 | Step | Requirements |
 | --- | --- |
 | Authorize | GET `/api/auth/oauth2/authorize` with `response_type=code`, dedicated `client_id`, exact `redirect_uri`, one `resource`, space-separated `scope`, fresh session-bound `state`, `code_challenge` and `code_challenge_method=S256`. |
-| Consent | Start with `recipes.read`. To save, request `recipes.read recipes.write`. Each approval replaces this client's previous grant for that person. Denial returns `access_denied` and preserves any existing grant. |
+| Consent | For persistent access start with `recipes.read offline_access`. To save, request `recipes.read recipes.write offline_access`. Omit `offline_access` for a single five-minute token. Each approval replaces this client's previous grant for that person. Denial returns `access_denied` and preserves any existing grant. |
 | Callback | Check both `state` and `iss`, including on denial. Consume the transaction once. Never log codes, callbacks, credentials or tokens. |
 | Exchange | POST a URL-encoded form to `/api/auth/oauth2/token` with `grant_type=authorization_code`, `code`, the same `resource` and `redirect_uri`, and the original `code_verifier`. Authenticate using the registered method. Public clients send `client_id`. Omit `scope` at exchange. |
-| Reconnect | Codes live up to ten minutes. The response contains a Bearer access token, its granted scopes and a 300-second lifetime. There is no ID token or refresh token. After expiry or withdrawal, start a new authorization with fresh state, PKCE and explicit consent. |
+| Response | Codes live up to ten minutes. The response contains a Bearer access token, its granted scopes and a 300-second lifetime. An approved `offline_access` request also returns a rotating refresh token. Neither flow issues an ID token. |
 
-The API must keep the same canonical resource URI throughout [resource indication](https://www.rfc-editor.org/rfc/rfc8707.html), metadata and audience checks. Request only the configured API scopes. The Google sign-in request stays limited to identity scopes.
+The API must keep the same canonical resource URI throughout [resource indication](https://www.rfc-editor.org/rfc/rfc8707.html), metadata and audience checks. Request only the configured API scopes and, if needed, `offline_access`. The Google sign-in request stays limited to identity scopes.
+
+## Renew a connection
+
+After the initial approval, the client can obtain new five-minute access tokens without a browser or another consent prompt. Send a URL-encoded POST to the discovered token endpoint with the same client authentication as the original exchange.
+
+| Field | Value |
+| --- | --- |
+| `grant_type` | `refresh_token` |
+| `refresh_token` | The latest refresh token, stored securely by the client |
+| `resource` | `https://cookbook.example.com/api/mcp`. If omitted on refresh only, the issuer uses the single resource bound to the original code. |
+| `client_id` | The registered ID for public and `client_secret_post` clients. For Basic authentication use the Authorization header. |
+
+Omit `scope` to retain the exact approved permissions. A refresh cannot change permissions or target another API. Only a fresh authorization can add permissions. The API must never accept a refresh token as a bearer credential.
+
+- Serialize refreshes per connection. Atomically store both replacement credentials and discard both old ones. The online check recognizes only the latest access token. Reuse of a rotated refresh token ends the connection, including its current access token. If a response is lost, reconnect with fresh state, S256 PKCE and consent. Avoid retrying a spent credential.
+- Each successful renewal resets the **30-day inactivity** window. Access-token use alone does not reset it. The connection ends **90 days from approval** at the latest. XAuth refuses a renewal if its five-minute access token would outlive that deadline. Reconnect on `invalid_grant`.
+- Signing out of the website or ending the browser's XAuth session leaves explicitly approved offline connections in place. Access without `offline_access` remains tied to the issuing session. Only grant continuing access to trusted clients.
 
 ## Validate every API request
 
@@ -75,9 +93,9 @@ async function authorize(as: oauth.AuthorizationServer, request: Request) {
 
 The validator checks the signature, access-token type (`at+jwt`), issuer, audience, expiration and required claims. Reject ID tokens and website cookies. Resolve the website account by exact `(iss, sub)` only. Never link by email. For this example require read for viewing, **both** read and write for saving, and deny publishing and deletion. Always check the owner and tenant separately.
 
-The XAuth-specific `delegated_status_endpoint` accepts the bearer token over HTTPS and one form field, `resource`. It returns only `{"active":true}` or `{"active":false}` for well-formed checks. Do not cache success. Reject failures, timeouts, redirects and malformed results. The API needs no OAuth client secret. Confidential clients can also use authenticated introspection for their own tokens.
+The XAuth-specific `delegated_status_endpoint` accepts the bearer token over HTTPS and one form field, `resource`. It returns only `{"active":true}` or `{"active":false}` for well-formed checks. Do not cache success. Reject failures, timeouts, redirects and malformed results. The API needs no OAuth client secret. Use this endpoint for API enforcement even after sign-out. The provider's generic introspection of a JWT that contains a session ID can report it inactive once that session ends.
 
-People can end individual connections at **My account → API connections**. Website logout rules are unchanged. Ending the issuing XAuth session, blocking, disabling the client, replacing a grant or withdrawing website access ends online authorization. Use the account controls for revocation. The provider's generic token revocation endpoint does not revoke signed JWTs. An offline consumer can continue accepting a withdrawn token for its remaining lifetime, at most **five minutes plus configured clock tolerance**. Require the online check for immediate enforcement.
+People can end individual connections at **My account → API connections**. Website logout rules are unchanged. Revoking a connection, blocking an account, disabling the client, replacing a grant or withdrawing website access ends renewal and online authorization. Clients can also revoke the current refresh credential at the discovered revocation endpoint with `token_type_hint=refresh_token`. Sending a signed JWT to that endpoint does not revoke it. An offline consumer can continue accepting a withdrawn token for its remaining lifetime, at most **five minutes plus configured clock tolerance**. Require the online check for immediate enforcement.
 
 ## MCP server responsibilities
 
@@ -91,6 +109,6 @@ Serve protected-resource metadata at `https://cookbook.example.com/.well-known/o
 }
 ```
 
-Respond with 401 for missing, expired or invalid tokens. For insufficient scope use 403 and a Bearer `insufficient_scope` challenge naming the required scopes. Advertise the minimum scopes per tool and enforce them server-side on every call. Never forward these tokens to other services. Follow [MCP authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization) and the host's tool challenge format.
+Respond with 401 for missing, expired or invalid tokens. For insufficient scope use 403 and a Bearer `insufficient_scope` challenge naming the required scopes. Advertise the minimum API scopes per tool and enforce them server-side on every call. Keep `offline_access` out of protected-resource metadata, challenges and tool permissions. It authorizes renewal only. Never forward these tokens to other services. Follow [MCP authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization) and the host's tool challenge format.
 
 Run `node --experimental-strip-types --test test/delegation.test.mjs` with Node 24 for the disposable two-resource exercise.

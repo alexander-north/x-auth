@@ -1,3 +1,4 @@
+import {offlinePermission} from './delegation.ts'
 import {branding, type Branding} from './branding.ts'
 
 export interface PageOptions {
@@ -52,7 +53,7 @@ function consentPage(consent: PageOptions["consent"], name: string): string {
   }
 
   const scopes = consent.scopes.map((scope) => {
-    const description = consent.api?.permissions[scope] ?? (Object.hasOwn(scopeDescriptions, scope) ? scopeDescriptions[scope] : scope);
+    const description = scope==='offline_access'?offlinePermission:consent.api?.permissions[scope] ?? (Object.hasOwn(scopeDescriptions, scope) ? scopeDescriptions[scope] : scope);
     return `<li>${escapeHtml(description)}</li>`;
   }).join("");
   const application = consent.applicationName
@@ -66,7 +67,9 @@ function consentPage(consent: PageOptions["consent"], name: string): string {
       <dt>App ID</dt><dd>${escapeHtml(consent.clientId)}</dd>
       <dt>You’ll return to</dt><dd>${escapeHtml(consent.destination)}</dd>
     </dl>
-    ${consent.api?'<p>Allow access for five minutes. This replaces the previous permissions for this connection. You can revoke access from your account.</p>':''}
+    ${consent.api?`<p>${consent.scopes.includes('offline_access')
+      ?'This connection stays active after sign-out. It ends after 30 days without renewal or 90 days from approval.'
+      :'Allow access for five minutes.'} This replaces the previous permissions for this connection. You can revoke access from your account.</p>`:''}
     ${scopes ? `<h2>Permissions</h2><ul class="permission-list">${scopes}</ul>` : ""}
     <div class="actions">
       <button class="button primary" type="button" id="approve" data-proof="${escapeHtml(consent.proof)}" disabled>Allow access ${arrow}</button>

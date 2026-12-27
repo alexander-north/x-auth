@@ -74,7 +74,8 @@ async function route(request:Request,env:Env) {
   if(!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.DB || !(env.BETTER_AUTH_SECRET?.length>=32))
     return new Response('Service unavailable',{status:503})
   if(path==='/health'){
-    await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts'+(apis.length?',delegated_grants,delegated_decisions':'')+' LIMIT 1').first()
+    await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts LIMIT 1').first()
+    if(apis.length) await env.DB.prepare('SELECT refresh_hash FROM delegated_grants,delegated_decisions LIMIT 1').first()
     return Response.json({ok:true})
   }
   const oauth='/api/auth/oauth2/'
@@ -96,17 +97,20 @@ async function route(request:Request,env:Env) {
   }
   if(exchange){
     const p=exchange.form
-    if(p.has('resource') && (repeated(p) || !apis.some(a=>a.resource===p.get('resource')))) return invalid('invalid_target')
+    if(repeated(p)) return invalid()
+    if(p.has('resource') && !apis.some(a=>a.resource===p.get('resource'))) return invalid('invalid_target')
     return finishExchange(env.DB,exchange,await auth.handler(request))
   }
   if(path===oauth+'introspect'){
     const formBody=form?await request.clone().text():''
     const result=await auth.handler(request)
     if(!result.ok) return result
-    const info=await result.clone().json<{active:boolean,jti?:string,aud?:string}>()
-    if(info.active && info.jti){
+    const info=await result.clone().json<{active:boolean,jti?:string,aud?:string,scope?:string,client_id?:string}>()
+    if(info.active && (info.jti || info.scope?.split(' ').includes('offline_access'))){
       const token=new URLSearchParams(formBody).get('token')
-      if(!token || !info.aud || !await active(env,token,info.aud)) return Response.json({active:false})
+      const resource=info.jti?info.aud:await env.DB.prepare('SELECT resourceId FROM oauthClientResource WHERE clientId=?')
+        .bind(info.client_id??'').first<string>('resourceId')
+      if(!token || !resource || !await active(env,token,resource,!info.jti)) return Response.json({active:false})
     }
     return result
   }
@@ -129,8 +133,8 @@ async function route(request:Request,env:Env) {
     if(!apis.length || !result.ok) return result
     const info=await result.json<Record<string,unknown>>()
     // MCP uses OAuth discovery. Leave the separate website OIDC document intact.
-    return Response.json({...info,scopes_supported:[...new Set(apis.flatMap(api=>Object.keys(api.permissions)))],
-      grant_types_supported:['authorization_code'],token_endpoint_auth_methods_supported:['client_secret_basic','client_secret_post','none'],
+    return Response.json({...info,scopes_supported:[...new Set(apis.flatMap(api=>Object.keys(api.permissions))),'offline_access'],
+      grant_types_supported:['authorization_code','refresh_token'],token_endpoint_auth_methods_supported:['client_secret_basic','client_secret_post','none'],
       delegated_status_endpoint:env.ORIGIN+oauth+'status'})
   }
   if(path==='/api/auth/oauth2/consent'){
