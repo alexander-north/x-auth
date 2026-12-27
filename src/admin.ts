@@ -1,3 +1,5 @@
+import {manageReviewer} from './reviewer-admin.ts'
+import {configuredReviewer,reviewersEnabled} from './reviewer-policy.ts'
 import {branding} from './branding.ts'
 import {dashboard} from './dashboard.ts'
 import {registeredAPIs,exactHttps,permitted,tokenLifetime} from './delegation.ts'
@@ -9,7 +11,7 @@ import {setAccessModel, grantAccess, revokeAccess, inviteAccess, revokeInvite, t
 export const operatorWindowMs=15*60000
 const accountActions={sessions:endSessions,block:blockAccount,unblock:unblockAccount,passkeys:removePasskeys}
 const models:AccessModel[]=['private','public','invite','request']
-export async function admin(request:Request, env:Settings & {DB:D1Database}, signedInAt:Date) {
+export async function admin(request:Request, env:Settings & {DB:D1Database;INTERACTIVE?:RateLimit}, signedInAt:Date) {
   // Caller has already checked session subject. Never serve this privileged instance's HTTP handler.
   const db=env.DB
   const fresh=Date.now()-signedInAt.getTime()<operatorWindowMs
@@ -23,6 +25,7 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}, sig
     const action=field('action'), id=field('client'), target=field('target')
     const model=field('model') as AccessModel
     const invalid=()=>new Response('Invalid application settings',{status:400})
+    if(action.startsWith('reviewer-')) return manageReviewer(env,input)
     if(action==='lookup'){
       if(!target || target.length>320) return invalid()
       const user=await db.prepare('SELECT id,email,emailVerified FROM user WHERE email=? COLLATE NOCASE')
@@ -101,5 +104,6 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}, sig
     else return invalid()
     return Response.redirect(env.ORIGIN+'/admin',303)
   }
-  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name,!fresh,registeredAPIs(env))
+  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name,!fresh,registeredAPIs(env),
+    env.INTERACTIVE && reviewersEnabled(env)?{legacy:configuredReviewer(env)?.subject}:undefined)
 }

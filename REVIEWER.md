@@ -1,37 +1,36 @@
-# Optional sample reviewer login
+# Sample reviewers for delegated APIs
 
-Leave `REVIEWER_ACCESS` unset unless a directory review needs a shared sample account. This adds a password and consent form to one delegated OAuth flow. It requires the existing delegated migrations and no new schema. Demo mode disables it.
+A reviewer signs in with a dedicated login and password and approves the exact permissions shown. Each account belongs to one OAuth client, API, website and callback. You can provision several reviewers for the same client or for independent clients. Each gets a stable subject and separate private data. The option is disabled by default and unavailable in demo mode.
 
-## Prepare the application
+## Before enabling reviewers
 
-1. Keep the website and any private test client intact. Use [delegated registration](DELEGATION.md) for a separate directory client with one exact HTTPS callback and the token authentication method confirmed by the host. Require S256 PKCE. Enable refresh only when needed. The website must allow public admission or explicitly grant this subject access.
-2. Deploy the issuer's status response before requiring its new field at the API. Keep the reviewer secret unset until the API enforces the contract below. Check both regular clients first.
-3. Keep public search, preview and copying on the normal catalog. For protected calls verify the JWT, audience, client, scopes, expiry and **uncached** status of this exact bearer token as in the delegation guide. Require `active === true`. Require `account_type === "reviewer"` for a verified `sub` matching `^reviewer_[0-9a-f]{32}$` and the pinned directory client. Require `account_type === "user"` for ordinary subjects outside the reserved `reviewer_` namespace. Reject missing, unknown or conflicting markers. Never infer reviewer privileges from a request field, email or client ID alone.
-4. Use the existing owner key based on verified issuer and subject. Enforce it on each private read and write, including copies, edits, search and lookups by ID. Seed only fictional drafts for the sample owner. Apply normal quotas and keep writes private. Never link this subject to a website account or give it publishing or administrative powers. Everyone with the credentials shares these drafts. A later approval replaces the previous connection for that subject and client.
+1. Apply the [delegation and reviewer migrations](OPERATIONS.md#delegated-access-migration) through `0008_reviewers.sql`. Keep existing website and private test registrations intact. Use [delegated registration](DELEGATION.md) to create a directory client with one exact HTTPS callback and the token method confirmed by the host. Require S256 PKCE. The website must allow public admission or have an explicit grant for the subject. Reviewer login cannot claim an invitation or file an access request.
+2. Keep the `INTERACTIVE` rate limiter. The reviewer form and management actions require it. Budget for password verification in the Worker and monitor throttling.
+3. Verify that the API enforces the contract below. Check regular users on both clients before offering sample access.
+4. For a new installation set the private Worker binding `REVIEWER_ACCESS` to the literal string `managed`. Leave it unset to disable all sample access. Existing installations should follow the upgrade steps below.
 
-## Configure privately
+## Operator controls
 
-Keep the existing `INTERACTIVE` rate limiter. Without it the reviewer form is unavailable. Budget for password verification in the Worker and monitor throttling. Use a password manager to generate a unique random ASCII password (24–128 characters, at least 128 bits of entropy). Compute its salted verifier offline with the pinned `hashPassword` from `better-auth/crypto`. Use a protected input channel and avoid command arguments, logs and files in the checkout.
+Sign in as the verified operator within the last 15 minutes. Go to **Admin → Sample reviewers**. Use a unique password manager entry per reviewer. The dashboard accepts 24–128 printable ASCII characters without spaces. Generate at least 128 bits of randomness. Passwords are never returned by the dashboard. The private database stores a salted Better Auth verifier.
 
-Set a **secret** Worker binding named `REVIEWER_ACCESS` to a JSON string with these fields. Never put it in public configuration.
+- **Add a reviewer**. Check the client ID, resource and callback. Enter a unique login (3–80 ASCII letters, digits, periods, underscores or hyphens), password and the minimum permitted API scopes. Enable renewal only if needed. The client must support refresh and the reviewer must explicitly approve `offline_access`. The user record is created on first successful authentication.
+- **Rotate password and end access**. Replace the password and revoke that reviewer's grants, pending codes and sessions. Their subject and private drafts remain the same. Another reviewer can remain connected.
+- **Disable reviewer and revoke access**. Remove the verifier and end the reviewer's access. The login and subject remain reserved. Set a new password to enable the account again. An operator block on the subject takes precedence over these controls.
 
-| Field | Value |
-| --- | --- |
-| `subject` | `reviewer_` followed by 16 fresh random bytes encoded as 32 lowercase hex characters. Reserve a new ID and check for collisions before first use. |
-| `username` | Dedicated login of 3–80 ASCII letters, digits, periods, underscores or hyphens |
-| `passwordHash` | Better Auth scrypt verifier only |
-| `websiteClientId`, `clientId` | Website and directory OAuth client IDs respectively |
-| `resource`, `redirectUri` | Exact registered API identifier and directory callback |
-| `scopes` | Array of allowed permission names. For the cookbook example use `["recipes.read","recipes.write","offline_access"]` if all three are enabled. |
+The client and destination cannot be edited in place. Create a distinct account for a different destination. Treat review accounts and verifiers as private configuration. They are excluded from the scheduled recovery inventory. Keep access details in a password manager and plan for reprovisioning after database loss.
 
-Start from the host's **Connect** action. Only an unexpired signed request for that client, callback, resource and scope set offers **Use the sample reviewer account**. Enter the sample credentials and choose **Sign in and allow access**, or deny. No external login or verification code is involved. The provider uses a short internal session for authorization code exchange. The browser receives no reviewer session cookie. The synthetic user has no linked sign-in account. A reviewer cannot manage an account or sign into a website.
+## Upgrade an existing single reviewer
 
-The normal five-minute access token and optional rotating refresh grant apply. The user must approve `offline_access` explicitly. Client revocation ends the connection. Blocking the sample subject ends all its grants. Check that the host actually calls revocation on disconnect.
+1. Keep the original `REVIEWER_ACCESS` JSON secret byte-for-byte unchanged across the database migration and issuer deployment. No password, subject, callback or connection change is necessary. The original account works alongside additional accounts.
+2. To move its controls to the dashboard, choose **Import the configured reviewer and keep its connection**. Import copies the original identity, verifier and permissions, and recognizes only its verified existing grant. It preserves pending codes, the current access and refresh tokens and their original deadlines. Retry after reloading if a simultaneous approval changed the grant. A stale or unverifiable grant must be revoked first.
+3. Once imported, the database record takes precedence even if disabled. Confirm that the original connection still works before replacing the old JSON binding with `managed`. Never put the original secret in source control or restore it on an old Worker after changing the reviewer password. Disable affected accounts and remove the original binding before any downgrade to a release without dashboard support.
 
-## Rotate or withdraw
+## API and sign-in contract
 
-Block the exact sample subject first in the operator dashboard once it exists. Verify the previous access token is inactive and refresh fails. Remove the binding to disable login, or replace it with a fresh verifier and unblock after rollout. Keep the subject to retain the sample drafts. The grant is bound to the entire secret, so even reformatting it requires new consent. Never restore an old secret, which could re-enable an unrevoked grant. Do not disable a shared directory client to withdraw just the reviewer.
+Start from the host's **Connect** action. Only a matching, signed, unexpired authorization request offers **Use the sample reviewer account**. The form lists no reviewer logins. A server-only Better Auth plugin uses the adapter to issue a 15-minute session and resumes OAuth consent through the provider's hook pipeline. The browser receives no session cookie. The sample subject cannot use general sign-in, account management or website access.
 
-Provide credentials only in the directory's private review fields. Keep the test cases and sample data available for re-review and update the private instructions after rotation. Before submitting, test public catalog access, private ownership across two accounts, rejection of foreign draft IDs, read-only and write consent, refresh rotation and revocation through the actual host.
+Keep public search, preview and copying on the normal catalog. On every protected call verify the JWT, issuer, audience, client, scopes, expiry and uncached status of this exact bearer token. Require `active === true`. Require `account_type === "reviewer"` for a verified `sub` matching `^reviewer_[0-9a-f]{32}$` and the pinned directory client. Require `account_type === "user"` for ordinary subjects outside the reserved `reviewer_` namespace. Reject missing, unknown or conflicting markers.
 
-For local verification use `npm test`, build the UI, then run `npx wrangler deploy --dry-run --config wrangler.jsonc --outdir .wrangler/smoke` and `node scripts/smoke.mjs`. These tests use disposable identities and local databases.
+Use the normal verified issuer and subject owner key for every private read and write, including lookups by ID. Seed only fictional drafts. Enforce normal quotas and keep writes private. Anyone sharing a login shares its drafts. A new approval replaces the previous connection for that subject and client. Other accounts retain their connections.
+
+Use only the directory's private review fields for credentials. Keep sample data available for re-review. Update the private review details after rotation. Before submitting, test public content, cross-account denials, consent, refresh and revocation through the real host. Use `npm test` and the bundled Worker smoke test with disposable identities for local verification.

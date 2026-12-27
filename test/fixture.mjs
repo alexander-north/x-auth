@@ -17,9 +17,9 @@ export async function fixture(t){
   }}]})
   t.after(()=>mf.dispose())
   const db=await mf.getD1Database('DB')
-  for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation','0007_delegated_refresh']){
+  for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation','0007_delegated_refresh','0008_reviewers']){
     const sql=readFileSync(new URL('../migrations/'+file+'.sql',import.meta.url),'utf8')
-    await db.batch(sql.split(/^000[4567]/.test(file)?/;\r?\n(?=CREATE |ALTER |UPDATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
+    await db.batch(sql.split(/^000[45678]/.test(file)?/;\r?\n(?=CREATE |ALTER |UPDATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
   }
   // Passwords are enabled on this disposable test instance solely to create a test session.
   const auth=betterAuth({...createAuth(env,db,true).options,emailAndPassword:{enabled:true}})
