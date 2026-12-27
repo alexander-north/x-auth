@@ -1,5 +1,6 @@
 import {branding} from './branding.ts'
 import {dashboard} from './dashboard.ts'
+import {registeredAPIs,exactHttps,permitted,tokenLifetime} from './delegation.ts'
 import {createAuth, type Settings} from './auth.ts'
 import {endSessions,blockAccount,unblockAccount,removePasskeys} from './accounts.ts'
 import {setAccessModel, grantAccess, revokeAccess, inviteAccess, revokeInvite, type AccessModel} from './admission.ts'
@@ -27,6 +28,39 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}, sig
       const user=await db.prepare('SELECT id,email,emailVerified FROM user WHERE email=? COLLATE NOCASE')
         .bind(target).first()
       return user ? Response.json(user) : new Response('No matching account',{status:404})
+    }
+    if(action==='disable-delegate'){
+      if(!registeredAPIs(env).some(api=>api.resource===target)) return invalid()
+      const result=await db.prepare(`UPDATE oauthClient SET disabled=1 WHERE clientId=? AND NOT coalesce(disabled,0)
+        AND EXISTS(SELECT 1 FROM oauthClientResource WHERE clientId=oauthClient.clientId AND resourceId=?)
+        AND NOT EXISTS(SELECT 1 FROM app_access_models WHERE client_id=oauthClient.clientId)`).bind(id,target).run()
+      return result.meta.changes?Response.redirect(env.ORIGIN+'/admin#apis',303):invalid()
+    }
+    if(action==='delegate'){
+      const api=registeredAPIs(env).find(a=>a.resource===field('resource'))
+      const redirect=field('redirect'), name=field('name'), scope=field('scope'), method=field('method')
+      if(!api || !name || name.length>100 || !exactHttps(redirect) || redirect.includes('?') || !permitted(api,scope) ||
+        (method!=='none' && method!=='client_secret_basic' && method!=='client_secret_post')) return invalid()
+      const offline=field('offline')==='1'
+      const website=await db.prepare(`SELECT 1 FROM oauthClient c JOIN app_access_models a ON a.client_id=c.clientId
+        WHERE c.clientId=? AND NOT coalesce(c.disabled,0) AND coalesce(c.subjectType,'public')='public'`)
+        .bind(api.websiteClientId).first()
+      if(!website) return invalid()
+      const auth=createAuth(env,db,true)
+      const client=await auth.api.adminCreateOAuthClient({headers:request.headers,body:{
+        client_name:name,redirect_uris:[redirect],scope:offline?scope+' offline_access':scope,require_pkce:true,
+        token_endpoint_auth_method:method,grant_types:offline?['authorization_code','refresh_token']:['authorization_code'],
+        response_types:['code'],subject_type:'public'
+      }})
+      // An unlinked client has neither API access nor website admission.
+      await db.batch([
+        db.prepare(`INSERT OR IGNORE INTO oauthResource(id,identifier,name,accessTokenTtl,signingAlgorithm)
+          VALUES(?,?,?,?,'RS256')`).bind(crypto.randomUUID(),api.resource,api.name,tokenLifetime),
+        db.prepare('INSERT INTO oauthClientResource(id,clientId,resourceId,metadata) VALUES(?,?,?,?)')
+          .bind(crypto.randomUUID(),client.client_id,api.resource,JSON.stringify({website:api.websiteClientId})),
+        db.prepare("INSERT INTO audit(event,client) VALUES('delegation.registered',?)").bind(client.client_id)
+      ])
+      return Response.json({client_id:client.client_id,client_secret:client.client_secret})
     }
     if(action==='create'){
       const name=field('name')
@@ -67,5 +101,5 @@ export async function admin(request:Request, env:Settings & {DB:D1Database}, sig
     else return invalid()
     return Response.redirect(env.ORIGIN+'/admin',303)
   }
-  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name,!fresh)
+  return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name,!fresh,registeredAPIs(env))
 }

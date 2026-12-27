@@ -18,3 +18,7 @@ Use discovery at `<ISSUER>/.well-known/openid-configuration` and require the con
 After checking the returned state, exchange the code on the server with `client_secret_basic`, the same redirect URI and the verifier. On Workers use `redirect: "manual"` and reject redirects and other unsuccessful responses. Keep codes, secrets, token bodies, callback URLs with queries and session cookies out of logs. Validate the ID token with a maintained OIDC or JOSE library, trusted discovery and JWKS, the expected signing algorithm (currently EdDSA), exact issuer, audience, lifetime, nonce and nonempty subject. Reject missing or inconsistent claims. Keep local sessions independent of Google credentials.
 
 For an account switch, send `prompt=login`. This opens the Google chooser after the issuer sign-in step. The user may choose the same identity. After cancellation or denied access, clearly identify any existing app session that remains active. Never treat the chooser as proof of recent password entry or permission to link accounts.
+
+## Connecting a client to an API
+
+Use a dedicated registration and the [delegated API guide](DELEGATION.md) for an MCP server or other OAuth resource. Website sessions and ID tokens stay on the website. The API validates a separate, audience-bound access token and looks up the same issuer and subject.

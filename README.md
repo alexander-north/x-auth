@@ -108,6 +108,10 @@ Issuer sessions last seven days and activity does not extend them. A passkey wor
 
 The issuer checks admission again at token exchange. Withdrawing access also deletes access tokens already issued for that app. Existing local sessions can survive withdrawal, blocking, account deletion and central logout. The SDK default is eight hours. To end local access immediately, check membership on protected requests or use revocable app sessions.
 
+## Delegated API access
+
+An operator can opt in to [OAuth access for registered APIs and MCP servers](DELEGATION.md). People review the client, API and requested permissions before granting access. Access tokens last five minutes. With explicit offline consent, the client can renew them automatically until 30 days of inactivity or 90 days from approval. They can end it from their account without signing out of the website. APIs that need immediate revocation must check current status on every request.
+
 ## Contributing
 
 Start with [the contribution guide](CONTRIBUTING.md). Use synthetic examples and review the [security policy](SECURITY.md) before reporting a concern.

@@ -30,6 +30,7 @@
     "esbuild": "^0.28.1",
     "marked": "18.4.1",
     "miniflare": "5.20261207.1",
+    "oauth4webapi": "3.8.9",
     "typescript": "^5.9.3",
     "wrangler": "^4.81.1"
   },

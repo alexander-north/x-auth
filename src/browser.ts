@@ -132,6 +132,7 @@ async function setupAccount(): Promise<void> {
     name.textContent = data.user.name || "No name provided";
     email.textContent = data.user.email;
     void setupSecurity(currentSessionId,data.user.email)
+    if(document.getElementById('connections-panel')) void setupConnections(currentSessionId)
     content.hidden = false;
     showStatus(status, "");
   } catch {
@@ -227,6 +228,48 @@ switch (window.location.pathname) {
     void setupAccount();
     break;
 
+}
+
+async function setupConnections(session:string){
+  const panel=document.getElementById('connections-panel')!
+  const status=document.getElementById('connections-status')
+  const list=document.getElementById('connections')!
+  const endpoint='/account/connections'
+  const headers={[uiHeader]:'1','Content-Type':'application/json'}
+  const fail=()=>showStatus(status,'Could not check API access. Refresh your account and try again.',true)
+  try{
+    const response=await fetch(endpoint,{headers})
+    if(!response.ok) throw Error()
+    const data=await response.json() as {session:string,connections:{
+      id:string,name:string,resource:string,permissions:string[],expires:number,clientId:string
+    }[]}
+    if(data.session!==session) throw Error()
+    for(const link of data.connections){
+      panel.hidden=false
+      const row=document.createElement('li')
+      const title=document.createElement('strong')
+      title.textContent=link.name+' ('+link.clientId+')'
+      const details=document.createElement('small')
+      details.textContent=link.resource+' · '+link.permissions.join(' · ')+' · Expires '+new Date(link.expires*1000).toLocaleString()
+      const revoke=document.createElement('button')
+      revoke.className='button secondary'
+      revoke.textContent='Revoke access'
+      revoke.onclick=async()=>{
+        if(!confirm('Revoke '+link.name+' access to '+link.resource+'?')) return
+        revoke.disabled=true
+        try{
+          const result=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({session,id:link.id})})
+          if(!result.ok) throw Error()
+          row.remove()
+          showStatus(status,'Access revoked. APIs that check only the signature can still accept the token until it expires.')
+        }catch{revoke.disabled=false;fail()}
+      }
+      row.appendChild(title)
+      row.appendChild(details)
+      row.appendChild(revoke)
+      list.appendChild(row)
+    }
+  }catch{panel.hidden=false;fail()}
 }
 
 async function setupSecurity(session:string,email:string){

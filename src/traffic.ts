@@ -4,6 +4,7 @@ export const refusedHeader='x-auth-refused'
 export interface Traffic { INTERACTIVE?:RateLimit; PROTOCOL?:RateLimit; AUDIT_LIMIT?:RateLimit }
 
 const actions:Record<string,string>={
+  '/account/connections':'connections','/api/auth/oauth2/status':'delegation.status',
   '/health':'health','/admin':'operator','/consent':'consent.view','/account/security':'security',
   '/api/auth/sign-in/social':'google.start','/api/auth/callback/google':'google.return',
   '/api/auth/sign-out':'logout','/api/auth/revoke-other-sessions':'session.endOthers',
@@ -30,7 +31,7 @@ export async function throttle(req:Request,env:Traffic){
   const path=new URL(req.url).pathname
   if(!path.startsWith('/api/auth/') && !Object.hasOwn(actions,path)) return false
   const action=actions[path]??'read'
-  const interactive=action.startsWith('passkey.') || ['operator','security','google.start','consent.reply','logout','session.endOthers'].includes(action)
+  const interactive=action.startsWith('passkey.') || ['operator','connections','security','google.start','consent.reply','logout','session.endOthers'].includes(action)
   const bucket=interactive?env.INTERACTIVE:env.PROTOCOL
   if(!bucket) return false
   const key=action+':'+network(req)
@@ -58,7 +59,7 @@ export async function bounded(req:Request){
 export async function audit(db:D1Database,req:Request,res:Response,ref:string|null,limiter?:RateLimit){
   const path=new URL(req.url).pathname, status=res.status
   if(!Object.hasOwn(actions,path)&&status<500) return
-  if(status<400 && (path==='/health'||path==='/account/security'||path.includes('generate-')||path==='/admin'&&req.method==='GET')) return
+  if(status<400 && (path==='/health'||path==='/account/connections'||path==='/api/auth/oauth2/status'||path==='/account/security'||path.includes('generate-')||path==='/admin'&&req.method==='GET')) return
   let event=actions[path]??'service'
   const location=res.headers.get('location')
   if(status===429) event='throttled'

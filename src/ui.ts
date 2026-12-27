@@ -1,9 +1,11 @@
+import {offlinePermission} from './delegation.ts'
 import {branding, type Branding} from './branding.ts'
 
 export interface PageOptions {
   brand?: Branding;
   supportEmail?: string;
   demo?: boolean;
+  delegation?: boolean;
   workspace?: string;
   consent?: {
     proof: string;
@@ -12,6 +14,7 @@ export interface PageOptions {
     applicationName?: string;
     destination: string;
     scopes: string[];
+    api?: {name:string,resource:string,permissions:Record<string,string>};
   };
   refusal?: {
     pending: boolean;
@@ -50,7 +53,7 @@ function consentPage(consent: PageOptions["consent"], name: string): string {
   }
 
   const scopes = consent.scopes.map((scope) => {
-    const description = Object.hasOwn(scopeDescriptions, scope) ? scopeDescriptions[scope] : scope;
+    const description = scope==='offline_access'?offlinePermission:consent.api?.permissions[scope] ?? (Object.hasOwn(scopeDescriptions, scope) ? scopeDescriptions[scope] : scope);
     return `<li>${escapeHtml(description)}</li>`;
   }).join("");
   const application = consent.applicationName
@@ -60,9 +63,13 @@ function consentPage(consent: PageOptions["consent"], name: string): string {
   return `<h1>Approve app access</h1>
     <p class="intro">Review the app and the information it wants to access.</p>
     <dl class="details"><dt>Signed in as</dt><dd>${escapeHtml(consent.email)}</dd>${application}
+      ${consent.api?`<dt>Destination API</dt><dd>${escapeHtml(consent.api.name)}<br>${escapeHtml(consent.api.resource)}</dd>`:''}
       <dt>App ID</dt><dd>${escapeHtml(consent.clientId)}</dd>
       <dt>You’ll return to</dt><dd>${escapeHtml(consent.destination)}</dd>
     </dl>
+    ${consent.api?`<p>${consent.scopes.includes('offline_access')
+      ?'This connection stays active after sign-out. It ends after 30 days without renewal or 90 days from approval.'
+      :'Allow access for five minutes.'} This replaces the previous permissions for this connection. You can revoke access from your account.</p>`:''}
     ${scopes ? `<h2>Permissions</h2><ul class="permission-list">${scopes}</ul>` : ""}
     <div class="actions">
       <button class="button primary" type="button" id="approve" data-proof="${escapeHtml(consent.proof)}" disabled>Allow access ${arrow}</button>
@@ -82,7 +89,7 @@ function refusalPage({ pending, email, applicationName, switchAccount }: NonNull
     <a class="button ${pending ? "secondary" : "primary"}" href="${escapeHtml(switchAccount)}">Use a different account ${arrow}</a>`;
 }
 
-function pageContent({demo, workspace:host}: PageOptions, name: string, short: string) {
+function pageContent({demo, delegation, workspace:host}: PageOptions, name: string, short: string) {
   const heading = name.startsWith(short + " ") ? short + "<br>" + name.slice(short.length + 1) : name;
   const workspace = demo && host && /^https:\/\/[a-z0-9.-]+$/.test(host)
     ? `<a class="button secondary" href="${host}/">Open Workspace ${arrow}</a>` : "";
@@ -122,6 +129,11 @@ function pageContent({demo, workspace:host}: PageOptions, name: string, short: s
             <dt>Email</dt><dd id="profile-email"></dd>
           </dl>
         </section>
+        ${delegation?`<section class="account-section" id="connections-panel" hidden>
+          <h2>API connections</h2>
+          <ul id="connections" class="session-list"></ul>
+          <p class="status" id="connections-status" role="status"></p>
+        </section>`:''}
         <section class="account-section" aria-labelledby="sessions-heading">
           <h2 id="sessions-heading">Active sessions</h2>
           <ul class="session-list" id="sessions" aria-label="Active sessions"></ul>
@@ -162,6 +174,7 @@ function pageContent({demo, workspace:host}: PageOptions, name: string, short: s
         <p>We use cookies for sign-in and session management. Session records may include your IP address and browser information. You can review active sessions in <a href="/account">account settings</a>.</p>
         <h2>What connected apps receive</h2>
         <p>When you approve access, the app receives your ${short} account identifier. Depending on the permissions you approve, it may also receive your email address and verification status, name and profile picture. The same account identifier can be used across connected apps. We store permissions and access grants so you can sign in again.</p>
+        ${delegation?'<p>API connections share an account identifier and the permissions you choose. You can revoke them in your account. An API that checks only the signed token can continue to accept it for up to five minutes.</p>':''}
         ${demo ? "<p>Workspace and Analytics are demonstration apps. Each keeps an encrypted session cookie for up to 30 minutes. This demo has its own database. It does not share accounts with other XAuth deployments.</p>" : "<p>For apps requiring approval, we record your account identifier and email address for administrator review. An administrator may use a verified Google account link to connect an existing app account. Each app manages its own sessions and data.</p>"}
         <h2>Security and retention</h2>
         <p>Optional passkeys store a public key and device metadata here. Your biometric data stays on your device. ${demo ? "Up to five passkeys can be registered per account. We check every 15 minutes to remove expired sessions and tokens, security events older than seven days and visitor accounts after seven days without a sign-in, app authorization or passkey enrollment. The operator and app owners are exempt. We do not make monthly archives. Cloudflare database recovery history may retain deleted data for up to 30 days.</p>" : "When scheduled cleanup is enabled, we keep security events such as sign-ins, app exchanges and access changes for 30 days, and pending access requests for 90 days. The maintenance Worker checks every 15 minutes for expired tokens and sessions. If backups are enabled, encrypted monthly copies of identity links and app access records are retained for up to 12 months.</p>"}
@@ -302,6 +315,7 @@ const styles = `
   .permission-list { margin: 0 0 1.3rem; padding-inline-start: 1.25rem; }
   .permission-list li { padding-block: .2rem; overflow-wrap: anywhere; }
   .account-section { border-block-start: 1px solid var(--border); padding-block: 1.25rem; }
+  #connections { overflow-wrap: anywhere; }
   .account-section .details { margin-bottom: 0; }
   .session-list { list-style: none; padding: 0; margin: 0 0 .75rem; }
   .session-list li { padding: .5rem 0; display: grid; gap: .2rem; }

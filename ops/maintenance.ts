@@ -55,6 +55,7 @@ async function cleanup({DB}:Bindings,now:Date){
   const targets=[
     ...['oauthAccessToken','oauthRefreshToken','oauthClientAssertion','verification','session'].map(t=>[t,'expiresAt',iso]),
     ['app_access_requests','requested_at',before(90)],['app_email_invites','revoked_at',before(30)],
+    ['delegated_grants','expires',Math.floor(+now/1000)],['delegated_decisions','expires',Math.floor(+now/1000)],
     ['audit','at',Math.floor(+now/1000)-30*86400]
   ]
   const batch=await DB.batch(targets.map(([table,col,cutoff])=>DB.prepare(
