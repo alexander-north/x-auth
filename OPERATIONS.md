@@ -64,9 +64,17 @@ Leave `DELEGATED_APIS` unset until you have reviewed the [API registrations and 
 
 ### Managed demo accounts
 
-Apply `0008_reviewers.sql` and then `0009_demo_accounts.sql` before upgrading the issuer. Migration 0009 adds optional descriptions and expiry, creates missing unverified identity records for previously provisioned logins and prevents enrollment of providers and passkeys for reserved subjects. It grants no permissions. Existing grants, subjects, credentials and deadlines stay intact. If the issuer still uses a JSON policy, [finish the import on the previous release](REVIEWER.md#upgrade-an-existing-single-reviewer) before upgrading.
+Apply `0008_reviewers.sql`, `0009_demo_accounts.sql` and `0010_demo_proof.sql` in order before upgrading the issuer. Migration 0009 adds optional descriptions and expiry, creates missing unverified identity records for previously provisioned logins and prevents enrollment of providers and passkeys for reserved subjects. It grants no permissions. Existing grants, subjects, credentials and deadlines stay intact. If the issuer still uses a JSON policy, [finish the import on the previous release](REVIEWER.md#upgrade-an-existing-single-reviewer) before upgrading.
 
 Only `REVIEWER_ACCESS=managed` enables demo accounts. Check health, discovery and status on an existing connection without starting another authorization for that account. Test fresh approval with a separate disposable identity. Check withdrawal and renewal at the actual API. Keep the live demo in its own database with delegation disabled.
+
+Migration 0010 adds a nullable proof without changing a grant ID or its refresh family. During rollout, the issuer also writes the previous ID format. The temporary delegated_previous_writer trigger clears a stale proof if a previous issuer replaces the ID on a new approval. Existing revocation triggers remain in force. Existing demo connections upgrade automatically on successful exchange. Verify a second renewal and check for outstanding grants with the query below. Let unused approvals expire or renew through their existing client. Never edit grant IDs or update accounts to backfill proofs. Both operations revoke access.
+
+```sql
+SELECT count(*) AS pending FROM delegated_grants
+WHERE subject GLOB 'reviewer_*' AND demo_proof IS NULL
+  AND expires > unixepoch() AND max_expires > unixepoch();
+```
 
 The recovery inventory can include synthetic user records and explicit admission grants. It omits the demo account table, password verifiers and delegated connections. Keep operator records securely and review subject ownership before any recovery.
 
