@@ -1,5 +1,5 @@
 import {manageDemoAccount} from './demo-admin.ts'
-import {legacyDemo,demoAccountsEnabled,isDemoSubject} from './demo-policy.ts'
+import {demoAccountsEnabled,isDemoSubject} from './demo-policy.ts'
 import {branding} from './branding.ts'
 import {dashboard} from './dashboard.ts'
 import {registeredAPIs,exactHttps,permitted,tokenLifetime} from './delegation.ts'
@@ -106,5 +106,5 @@ export async function admin(request:Request, env:Settings & {DB:D1Database;INTER
     return Response.redirect(env.ORIGIN+'/admin',303)
   }
   return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name,!fresh,registeredAPIs(env),
-    env.INTERACTIVE && demoAccountsEnabled(env)?{legacy:legacyDemo(env)?.subject}:undefined)
+    !!env.INTERACTIVE && demoAccountsEnabled(env))
 }

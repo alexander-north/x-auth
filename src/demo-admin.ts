@@ -1,7 +1,7 @@
 import {hashPassword} from 'better-auth/crypto'
 import type {Settings} from './auth.ts'
 import {delegation} from './delegation.ts'
-import {legacyDemo,demoAccountsEnabled,validGrant,type Policy} from './demo-policy.ts'
+import {demoAccountsEnabled} from './demo-policy.ts'
 
 type Env=Settings & {DB:D1Database;INTERACTIVE?:RateLimit}
 
@@ -24,7 +24,6 @@ export async function manageDemoAccount(env:Env,input:FormData){
   if(!demoAccountsEnabled(env) || !env.INTERACTIVE || [...input.keys()].some(k=>input.getAll(k).length!==1)) return invalid()
   const password=field('reviewPassword')
   const generation=crypto.randomUUID()
-  const legacy=legacyDemo(env)
   const target=field('target'), previous=field('generation')
   if(action==='reviewer-grant'){
     const website=field('website')
@@ -67,40 +66,25 @@ export async function manageDemoAccount(env:Env,input:FormData){
     return changed.meta.changes?done():invalid()
   }
 
-  let p:Policy, inherited:string|null=null
-  if(action==='reviewer-import' && legacy && !label && expiresAt===null){
-    p=legacy
-    // Only the exact, verified v1 grant may survive adoption. Do not update
-    // its ID: the provider's rotation family is tied to that row.
-    inherited=await db.prepare(`SELECT g.id FROM delegated_grants g JOIN oauthClientResource l ON g.link_id=l.id
-      WHERE g.subject=? AND l.clientId=? AND l.resourceId=?`).bind(p.subject,p.clientId,p.resource).first<string>('id')
-    if(inherited && !await validGrant(env,legacy,inherited)) inherited=null
-  }else if(action==='reviewer-create'){
-    const username=field('username')
-    if(!/^[A-Za-z0-9._-]{3,80}$/.test(username) || !/^[!-~]{24,128}$/.test(password) ||
-      username.toLowerCase()===legacy?.username.toLowerCase()) return invalid()
-    const api=env.DELEGATED_APIS?.find(a=>a.resource===field('resource'))
-    if(!api) return invalid()
-    const scopes=field('scope').trim().split(' ')
-    if(!scopes.every(s=>Object.hasOwn(api.permissions,s))) return invalid()
-    if(field('offline')==='1') scopes.push('offline_access')
-    const subject='reviewer_'+crypto.randomUUID().replaceAll('-','')
-    if(subject===env.ADMIN_USER_ID) return invalid()
-    p={subject,username,clientId:field('client'),websiteClientId:api.websiteClientId,resource:api.resource,
-      redirectUri:field('redirect'),scopes,passwordHash:await hashPassword(password)}
-  }else return invalid()
+  if(action!=='reviewer-create') return invalid()
+  const username=field('username')
+  if(!/^[A-Za-z0-9._-]{3,80}$/.test(username) || !/^[!-~]{24,128}$/.test(password)) return invalid()
+  const client=field('client'), resource=field('resource'), redirect=field('redirect')
+  const scopes=field('scope').trim().split(' ')
+  // Renewal is opt-in through the separate checkbox only.
+  if(scopes.includes('offline_access')) return invalid()
+  if(field('offline')==='1') scopes.push('offline_access')
   const link=await delegation(env,new URLSearchParams({
-    client_id:p.clientId,resource:p.resource,scope:p.scopes.join(' '),redirect_uri:p.redirectUri
+    client_id:client,resource,scope:scopes.join(' '),redirect_uri:redirect
   }))
-  if(!link || link.api.websiteClientId!==p.websiteClientId) return invalid()
-  // Compare-and-insert also covers a login racing the import. A disabled record
-  // remains reserved, preventing the old secret from reactivating the account.
+  if(!link) return invalid()
+  const subject='reviewer_'+crypto.randomUUID().replaceAll('-','')
+  if(subject===env.ADMIN_USER_ID) return invalid()
   const saved=await db.prepare(`INSERT OR IGNORE INTO reviewer_accounts
-    (subject,username,passwordHash,clientId,websiteClientId,resource,redirectUri,scopes,generation,inheritedGrant,label,expiresAt)
-    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?13,?14
-    WHERE (?11=0 OR NOT EXISTS(SELECT 1 FROM user WHERE id=?1))
-      AND NOT EXISTS(SELECT 1 FROM delegated_grants WHERE subject=?1 AND link_id=?12 AND id IS NOT ?10)`)
-    .bind(p.subject,p.username,p.passwordHash,p.clientId,p.websiteClientId,p.resource,p.redirectUri,
-      JSON.stringify(p.scopes),generation,inherited,action==='reviewer-create'?1:0,link.link,label||null,expiresAt).run()
+    (subject,username,passwordHash,clientId,websiteClientId,resource,redirectUri,scopes,generation,label,expiresAt)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11
+    WHERE NOT EXISTS(SELECT 1 FROM user WHERE id=?1)`)
+    .bind(subject,username,await hashPassword(password),client,link.api.websiteClientId,resource,redirect,
+      JSON.stringify(scopes),generation,label||null,expiresAt).run()
   return saved.meta.changes?done():invalid()
 }

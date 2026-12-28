@@ -32,7 +32,7 @@ export async function demoConsent(request:Request,env:Env){
   if(!invite) return deny()
   const {link,policies}=invite
   const proof=await makeSignature(JSON.stringify(['x-auth/reviewer-consent/v2',
-    policies.map(p=>[p.subject,p.generation || env.REVIEWER_ACCESS]),
+    policies.map(p=>[p.subject,p.generation]),
     consentContext(query.toString(),link)]),env.BETTER_AUTH_SECRET)
   if(request.method==='GET'){
     return new Response(renderPage('/review',{brand:env,consent:{
@@ -64,7 +64,7 @@ export async function demoConsent(request:Request,env:Env){
   const subject=policy.subject
 
   const auth=createAuth(env,env.DB,false,{review:{
-    subject,legacy:!policy.generation,query:query.toString(),
+    subject,query:query.toString(),
     complete:(id,submit)=>decide(env,link,{id:subject,email:'',emailVerified:false},id,query,true,submit,policy)
   }})
   return auth.api.approveDemo({asResponse:true})

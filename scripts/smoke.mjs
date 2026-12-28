@@ -11,7 +11,7 @@ const DELEGATED_APIS=[{resource,websiteClientId:'site',name:'Recipes',permission
 const ORIGIN='https://auth.example.com'
 const mf=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:'.wrangler/smoke/index.js',compatibilityDate:'2026-04-01',compatibilityFlags:['nodejs_compat'],cf:false,
   d1Databases:['DB'],ratelimits:{INTERACTIVE:{namespace_id:'1002',simple:{limit:20,period:60}}},
-  bindings:{ORIGIN,DELEGATED_APIS,REVIEWER_ACCESS:JSON.stringify(policy),BETTER_AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture'}}))
+  bindings:{ORIGIN,DELEGATED_APIS,REVIEWER_ACCESS:'managed',BETTER_AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture'}}))
 try {
  const db=await mf.getD1Database('DB')
  for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation','0007_delegated_refresh','0008_reviewers','0009_demo_accounts']){
@@ -38,7 +38,12 @@ try {
      .bind(JSON.stringify([redirectUri]),JSON.stringify([scope])),
    db.prepare("INSERT INTO oauthResource(id,identifier,name,accessTokenTtl,signingAlgorithm) VALUES('api',?,'Recipes',300,'RS256')").bind(resource),
    db.prepare("INSERT INTO oauthClientResource(id,clientId,resourceId,metadata) VALUES('link','directory',?,?)")
-     .bind(resource,JSON.stringify({website:'site'}))
+     .bind(resource,JSON.stringify({website:'site'})),
+   db.prepare(`INSERT INTO reviewer_accounts
+     (subject,username,passwordHash,clientId,websiteClientId,resource,redirectUri,scopes,generation)
+     VALUES(?,?,?,?,?,?,?,?,?)`)
+     .bind(policy.subject,policy.username,policy.passwordHash,policy.clientId,policy.websiteClientId,
+       resource,redirectUri,JSON.stringify(policy.scopes),crypto.randomUUID())
  ])
  const send=(path,init={})=>mf.dispatchFetch(new URL(path,ORIGIN).href,{...init,redirect:'manual'})
  const verifier=randomBytes(32).toString('base64url')

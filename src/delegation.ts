@@ -1,5 +1,5 @@
 import type {Auth,Settings} from './auth.ts'
-import {legacyDemo,isDemoSubject,newGrantId,validDemoGrant,admitDemo,type DemoAccount} from './demo-policy.ts'
+import {isDemoSubject,newGrantId,validDemoGrant,admitDemo,type DemoAccount} from './demo-policy.ts'
 import {admit} from './admission.ts'
 import {isBlocked} from './accounts.ts'
 import {branding} from './branding.ts'
@@ -121,15 +121,11 @@ export async function decide(env:Env,connection:Connection,user:User,session:str
   // Consume both approvals and refusals once. A replay cannot restore a revoked grant.
   const signature=query.get('sig')?.replace(/[ +]/g,'-').replaceAll('/','_').replace(/=+$/,'')
   if(!signature) return invalid()
-  // One decision for every demo account sharing this request, including a
-  // refusal made before typing a username. Honor still-live v1 decisions.
-  const sample=isDemoSubject(user.id)
-  const decisionKey=sample?'reviewer:'+connection.client:session
-  const legacy=sample?legacyDemo(env):null
-  const key=(id:string)=>digest(JSON.stringify([id,signature]))
-  const used=await db.prepare(`INSERT OR IGNORE INTO delegated_decisions
-    SELECT ?,unixepoch()+600 WHERE NOT EXISTS(SELECT 1 FROM delegated_decisions WHERE proof_hash=?)`)
-    .bind(await key(decisionKey),legacy?await key(legacy.subject):null).run()
+  // All demo accounts sharing a signed request share one decision, even on refusal.
+  const decisionKey=isDemoSubject(user.id)?'reviewer:'+connection.client:session
+  const proof=await digest(JSON.stringify([decisionKey,signature]))
+  const used=await db.prepare('INSERT OR IGNORE INTO delegated_decisions(proof_hash,expires) VALUES(?,unixepoch()+600)')
+    .bind(proof).run()
   if(!used.meta.changes) return invalid()
   const response=await submit()
   if(!response.ok) return response
@@ -145,8 +141,8 @@ export async function decide(env:Env,connection:Connection,user:User,session:str
   const {link,scope,api}=connection
   const family=scope.split(' ').includes('offline_access')?await providerHash(code):null
   // Refuse stale approvals if rotation or withdrawal won the race with the provider.
-  const generationGuard=demo?`AND coalesce((SELECT CASE WHEN disabled OR expiresAt<=unixepoch() THEN 'disabled' ELSE generation END
-    FROM reviewer_accounts WHERE subject=?), '')=?`:''
+  const generationGuard=demo?`AND EXISTS(SELECT 1 FROM reviewer_accounts WHERE subject=? AND generation=?
+    AND disabled=0 AND (expiresAt IS NULL OR expiresAt>unixepoch()))`:''
   const saved=await db.prepare(`INSERT INTO delegated_grants(id,link_id,website,subject,session_id,scope,code_hash,expires,family,max_expires)
     SELECT ?,?,?,?,?,?,?,unixepoch()+600,?,unixepoch()+? WHERE EXISTS(
       SELECT 1 FROM session WHERE id=? AND userId=? AND unixepoch(expiresAt)>unixepoch())

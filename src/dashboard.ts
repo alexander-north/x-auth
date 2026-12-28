@@ -14,7 +14,7 @@ const field=(name:string,value:string)=>`<input type="hidden" name="${name}" val
 const action=(label:string,op:string,id:string,target:string)=>`<form method="post">${field('client',id)}${field('target',target)}
   <button name="action" value="${op}">${label}</button></form>`
 
-export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false,apis:RegisteredAPI[]=[],demoAccounts?:{legacy?:string}){
+export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false,apis:RegisteredAPI[]=[],demoAccounts=false){
   const query=new URL(request.url).searchParams
   const offset=Math.max(0,Math.min(1000000,parseInt(query.get('offset')||'0',10)||0))
   const [people,apps,links,events,jobs,summary]=await db.batch([
@@ -64,8 +64,6 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
     <label>Stop at 00:00 UTC on <input type="date" name="expires" value="${expiry}"></label>`
   const demoPanel=demoAccounts && !stale?`<h2 id="demo-accounts">Demo accounts</h2>
     <section><p>Each login connects to one API client. Website sign-in stays disabled. Generate a unique password in your password manager (24–128 printable ASCII characters without spaces). Save it before submitting. Leave the date blank for ongoing access.</p>
-    ${demoAccounts.legacy && !demoRows.some(r=>r.subject===demoAccounts.legacy)?
-      '<form method="post"><button name="action" value="reviewer-import">Import the configured demo account and keep its connection</button></form>':''}
     ${demoRows.map(r=>{
       const site=clients.find(c=>c.client_id===r.websiteClientId)
       const granted=access.some(a=>a.kind==='grant' && a.client_id===r.websiteClientId && a.subject===r.subject)
