@@ -63,7 +63,7 @@ npx wrangler d1 create xauth-example
 
 4. Copy `wrangler.jsonc` to `wrangler.local.jsonc` next to it. Set a unique Worker name, custom-domain route, `ORIGIN` without a trailing slash, `SUPPORT_EMAIL` and the D1 name and ID. The example rate-limit namespace IDs should be unique to your deployment. Keep the `DB` binding name.
 5. Create an ignored `issuer.private.json` with three string properties. Use `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the web client and a stable `BETTER_AUTH_SECRET` generated from at least 32 random bytes. Store these securely. Never use example values or commit this file.
-6. For a new installation, apply the migrations and deploy. Substitute your database name if you changed it. Existing installations must follow the [staged demo grant upgrade](OPERATIONS.md#managed-demo-accounts) before applying migration 0011.
+6. For a new installation, apply the migrations and deploy. Substitute your database name if you changed it. Existing installations must follow the [staged demo grant upgrade](https://github.com/alexander-north/x-auth/blob/main/OPERATIONS.md#managed-demo-accounts) before applying migration 0011.
 
 ```sh
 npx wrangler d1 migrations apply xauth-example --remote --config wrangler.local.jsonc
