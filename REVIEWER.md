@@ -9,7 +9,7 @@ A demo login cannot start a website session, link a provider, enroll a passkey o
 1. Apply the [database migrations](OPERATIONS.md#delegated-access-migration) through `0009_demo_accounts.sql` before updating the issuer. Register a [dedicated OAuth client](DELEGATION.md) with one exact HTTPS callback, S256 PKCE and the minimum scopes. Preserve the website registration.
 2. Check the receiving API against the contract below with disposable accounts. Test a personal account as well. Leave the feature off for any API that cannot isolate demo data.
 3. Keep the `INTERACTIVE` rate limiter. Login and management require it. Budget for password verification in the Worker and monitor throttling.
-4. For a new installation, set the private Worker binding `REVIEWER_ACCESS` to the literal string `managed`. Leave it unset to disable all demo access. Disable individual accounts before removing the binding if access must stay revoked when the feature returns. For an existing JSON secret, follow the upgrade steps below.
+4. Set the private Worker binding `REVIEWER_ACCESS` to the literal string `managed`. Leave it unset to disable all demo access. Disable individual accounts before removing the binding if access must stay revoked when the feature returns. Any value other than `managed` disables demo access, including an old JSON configuration.
 
 ## Manage accounts
 
@@ -26,9 +26,9 @@ Use a separate account for each audience. Copy the subject from the dashboard to
 
 ## Upgrade an existing single reviewer
 
-1. Leave the original `REVIEWER_ACCESS` JSON secret byte-for-byte unchanged through migration and issuer rollout. The existing connection continues alongside additional accounts. Avoid a fresh authorization during verification because it would replace that connection.
-2. To move the controls into the dashboard, choose **Import the configured demo account and keep its connection**. Import preserves the subject, verifier and permissions, and recognizes only the exact verified existing grant with its original deadlines. Reload and retry if a simultaneous approval changed it. A stale or unverifiable grant must be revoked first.
-3. The database record takes precedence even when disabled or expired. Confirm the existing connection still works before changing the binding to `managed`. Never restore an older secret or deploy an older issuer that ignores expiry or disabled records. See [rollback precautions](OPERATIONS.md#managed-demo-accounts).
+**Before deploying this version**, check the current binding. If it already reads `managed`, no conversion is needed. If it contains a JSON policy, use the [last release with dashboard import](https://github.com/alexander-north/x-auth/tree/e833bfa381d1104f63fbf5f883e86609d3d7b740) first. Follow its [upgrade instructions](https://github.com/alexander-north/x-auth/blob/e833bfa381d1104f63fbf5f883e86609d3d7b740/REVIEWER.md#upgrade-an-existing-single-reviewer) through import, connection verification and switching the binding to `managed`. Do not start a fresh authorization to test an existing connection.
+
+The exact grant saved during import remains usable under the account's current policy and original maximum lifetime. New approvals use the managed account's generation. Disconnect, rotate or disable the account to revoke the imported connection. Never restore the old secret.
 
 ## API and sign-in contract
 

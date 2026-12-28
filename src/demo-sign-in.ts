@@ -6,7 +6,6 @@ import {isDemoSubject} from './demo-policy.ts'
 // and verifies the signed request and consent proof. No public plugin endpoint.
 export interface VerifiedDemo {
   subject:string
-  legacy:boolean
   query:string
   complete:(sessionId:string,submit:()=>Promise<Response>)=>Promise<Response>
 }
@@ -19,23 +18,9 @@ export function demoSignIn(provider:ReturnType<typeof oauthProvider>,review?:Ver
       approveDemo:createAuthEndpoint.serverOnly({method:'POST'},async ctx=>{
         if(!review || !isDemoSubject(review.subject)) throw new APIError('FORBIDDEN')
         const {subject,query,complete}=review
-        const {internalAdapter:accounts,adapter}=ctx.context
+        const {internalAdapter:accounts}=ctx.context
         const email=subject+'@review.invalid'
-        let user=await accounts.findUserById(subject)
-        if(!user && review.legacy){
-          // Only a legacy secret can sign in before dashboard provisioning.
-          // The configured subject is the durable owner key, including after an upgrade.
-          const now=new Date()
-          try{
-            await adapter.create({model:'user',forceAllowId:true,data:{
-              id:subject,email,emailVerified:false,name:'Demo account',createdAt:now,updatedAt:now
-            }})
-          }catch(error){
-            // Only tolerate a concurrent first approval that created the same user.
-            if(!await accounts.findUserById(subject)) throw error
-          }
-          user=await accounts.findUserById(subject)
-        }
+        const user=await accounts.findUserById(subject)
         if(!user || user.email!==email || user.emailVerified || (await accounts.findAccounts(subject)).length) return deny()
         const session=await accounts.createSession(subject,false,{expiresAt:new Date(Date.now()+15*60_000)},true)
         if(!session) return deny()

@@ -64,9 +64,9 @@ Leave `DELEGATED_APIS` unset until you have reviewed the [API registrations and 
 
 ### Managed demo accounts
 
-Apply `0008_reviewers.sql` and then `0009_demo_accounts.sql` before upgrading the issuer. Migration 0009 adds optional descriptions and expiry, creates missing unverified identity records for previously provisioned logins and prevents enrollment of providers and passkeys for reserved subjects. It grants no permissions. Existing grants, subjects, credentials and deadlines stay intact. A configuration-only account keeps working until the operator chooses [dashboard import](REVIEWER.md#upgrade-an-existing-single-reviewer).
+Apply `0008_reviewers.sql` and then `0009_demo_accounts.sql` before upgrading the issuer. Migration 0009 adds optional descriptions and expiry, creates missing unverified identity records for previously provisioned logins and prevents enrollment of providers and passkeys for reserved subjects. It grants no permissions. Existing grants, subjects, credentials and deadlines stay intact. If the issuer still uses a JSON policy, [finish the import on the previous release](REVIEWER.md#upgrade-an-existing-single-reviewer) before upgrading.
 
-Keep the original binding unchanged. Check health, discovery and status on an existing connection without starting another authorization for that account. Test fresh approval with a separate disposable identity. Check withdrawal and renewal at the actual API. Keep the live demo in its own database with delegation disabled.
+Only `REVIEWER_ACCESS=managed` enables demo accounts. Check health, discovery and status on an existing connection without starting another authorization for that account. Test fresh approval with a separate disposable identity. Check withdrawal and renewal at the actual API. Keep the live demo in its own database with delegation disabled.
 
 The recovery inventory can include synthetic user records and explicit admission grants. It omits the demo account table, password verifiers and delegated connections. Keep operator records securely and review subject ownership before any recovery.
 
