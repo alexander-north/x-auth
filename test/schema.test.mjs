@@ -68,7 +68,7 @@ test('0007 and 0008 preserve existing one-shot approvals and cannot promote them
   }finally{db.close()}
 })
 
-test('0009 preserves granted and unused demo identities without adding any permission',async()=>{
+test('0009 through 0011 preserve demo identities and refuse cleanup with pending grants',async()=>{
   const {DatabaseSync}=await import('node:sqlite')
   const db=new DatabaseSync(':memory:')
   const apply=file=>db.exec(readFileSync(new URL('../migrations/'+file+'.sql',import.meta.url),'utf8'))
@@ -101,6 +101,20 @@ test('0009 preserves granted and unused demo identities without adding any permi
     assert.equal(rows[0].passwordHash,'fixture')
     assert.equal(rows[0].expiresAt,null)
     assert.equal(rows[1].disabled,1)
+    apply('0010_demo_proof')
+    db.exec("UPDATE delegated_grants SET max_expires=unixepoch()+3600")
+    const migrate=()=>db.exec('BEGIN;'+readFileSync(new URL('../migrations/0011_retire_inherited_grant.sql',import.meta.url),'utf8')+'COMMIT;')
+    assert.throws(migrate,/CHECK constraint failed/)
+    db.exec('ROLLBACK')
+    assert.equal(db.prepare('SELECT inheritedGrant FROM reviewer_accounts WHERE subject=?').get(live).inheritedGrant,'grant')
+    db.prepare('UPDATE delegated_grants SET demo_proof=?').run('a'.repeat(44))
+    const proven=snapshot()
+    migrate()
+    assert.deepEqual(snapshot(),proven)
+    assert.equal(db.prepare("SELECT count(*) n FROM pragma_table_info('reviewer_accounts') WHERE name='inheritedGrant'").get().n,0)
+    assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name IN ('delegated_previous_writer','demo_proof_migration_guard')").get().n,0)
+    db.prepare('UPDATE reviewer_accounts SET generation=? WHERE subject=?').run('next',live)
+    assert.equal(db.prepare('SELECT count(*) n FROM delegated_grants').get().n,0)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })

@@ -159,7 +159,6 @@ export async function decide(env:Env,connection:Connection,user:User,session:str
 export interface Exchange {
   form:URLSearchParams
   grant?:string
-  pendingProof?:string
   previous?:string
   offline?:boolean
 }
@@ -175,7 +174,7 @@ export async function validateExchange(env:Settings,db:D1Database,exchange:Excha
   const grant=await db.prepare(`SELECT id,demo_proof FROM delegated_grants WHERE code_hash=? AND link_id=? AND subject=?
     AND session_id=? AND scope=? AND website=? AND expires>unixepoch()`)
     .bind(await digest(p.get('code')!),link.link,user.id,session,scope,link.api.websiteClientId).first<{id:string,demo_proof:string|null}>()
-  if(!grant || !await validDemoGrant(env,db,user.id,grant,destination(link),exchange)) return false
+  if(!grant || !await validDemoGrant(env,db,user.id,grant,destination(link))) return false
   exchange.grant=grant.id
   exchange.offline=scope.split(' ').includes('offline_access')
   return true
@@ -206,7 +205,7 @@ export async function validateRefresh(env:Settings,db:D1Database,exchange:Exchan
   const link=await delegation({...env,DB:db},new URLSearchParams({client_id:grant.clientId,resource:grant.resourceId,
     scope:grant.scope,redirect_uri:JSON.parse(grant.redirectUris)[0]}))
   if(!link || link.api.websiteClientId!==grant.website ||
-    !await validDemoGrant(env,db,user.id,grant,destination(link),exchange)) return false
+    !await validDemoGrant(env,db,user.id,grant,destination(link))) return false
 
   // Serialize even requests that both passed the provider's initial lookup.
   // A second use of the same authenticated credential ends just this family.
@@ -237,7 +236,7 @@ export async function finishExchange(db:D1Database,exchange:Exchange,result:Resp
   // Commit both credentials together only if the grant and the provider's
   // replacement row still exist. Revocation during signing must win.
   const saved=await db.prepare(`UPDATE delegated_grants SET code_hash=NULL,token_hash=?1,access_expires=?2,
-    demo_proof=coalesce(demo_proof,?7),refresh_hash=?3,refreshing=0,session_id=CASE WHEN ?3 IS NULL THEN session_id ELSE NULL END,
+    refresh_hash=?3,refreshing=0,session_id=CASE WHEN ?3 IS NULL THEN session_id ELSE NULL END,
     expires=CASE WHEN ?3 IS NULL THEN ?2 ELSE min(max_expires,?4) END
     WHERE id=?5 AND expires>unixepoch() AND max_expires>=?2
     AND ((?6 IS NULL AND code_hash IS NOT NULL) OR (refresh_hash=?6 AND refreshing=1))
@@ -245,7 +244,7 @@ export async function finishExchange(db:D1Database,exchange:Exchange,result:Resp
       AND t.authorizationCodeId=delegated_grants.family AND t.revoked IS NULL))
     AND NOT EXISTS(SELECT 1 FROM blocked_accounts WHERE subject=delegated_grants.subject)`)
     .bind(await digest(token.access_token),token.expires_at,refresh,token.expires_at-tokenLifetime+idleLifetime,
-      exchange.grant,exchange.previous??null,exchange.pendingProof??null).run()
+      exchange.grant,exchange.previous??null).run()
   return saved.meta.changes ? result : fail()
 }
 

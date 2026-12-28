@@ -48,7 +48,7 @@ export async function manageDemoAccount(env:Env,input:FormData){
   }
   if(action==='reviewer-disconnect'){
     // Changing the generation invalidates pending approvals too. No password change.
-    const changed=await db.prepare(`UPDATE reviewer_accounts SET generation=?,inheritedGrant=NULL
+    const changed=await db.prepare(`UPDATE reviewer_accounts SET generation=?
       WHERE subject=? AND generation=? AND disabled=0`).bind(generation,target,previous).run()
     return changed.meta.changes?done():invalid()
   }
@@ -59,7 +59,7 @@ export async function manageDemoAccount(env:Env,input:FormData){
     const disable=action==='reviewer-disable'
     if(!disable && !/^[!-~]{24,128}$/.test(password)) return invalid()
     // Never clear a deadline implicitly when an older dashboard posts a rotation.
-    const changed=await db.prepare(`UPDATE reviewer_accounts SET generation=?,passwordHash=?,disabled=?,inheritedGrant=NULL,
+    const changed=await db.prepare(`UPDATE reviewer_accounts SET generation=?,passwordHash=?,disabled=?,
       expiresAt=CASE WHEN ? THEN ? ELSE expiresAt END
       WHERE subject=? AND generation=?`).bind(generation,disable?'':await hashPassword(password),disable?1:0,
         !disable && input.has('expires')?1:0,expiresAt,target,previous).run()

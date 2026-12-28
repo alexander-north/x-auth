@@ -14,7 +14,6 @@ export type DemoAccount={
   redirectUri:string
   scopes:string[]
   generation:string
-  inheritedGrant:string|null
 }
 type Row=Omit<DemoAccount,'scopes'> & {scopes:string;disabled:number;expiresAt:number|null}
 type Destination={client:string;resource:string;website:string;redirect:string;scope:string}
@@ -79,31 +78,14 @@ async function proof(env:Settings,id:string,p:DemoAccount){
   return makeSignature(JSON.stringify(['x-auth/demo-grant/v1',id,p.subject,p.generation]),env.BETTER_AUTH_SECRET)
 }
 
-// During the transition, keep issuing IDs the previous Worker can also verify.
-async function tag(env:Settings,id:string,p:DemoAccount){
-  return makeSignature(JSON.stringify(['x-auth/reviewer/v2',id,p.subject,p.generation]),env.BETTER_AUTH_SECRET)
-}
 export async function newGrant(env:Settings,p?:DemoAccount):Promise<Grant>{
-  const uuid=crypto.randomUUID()
-  if(!p) return {id:uuid,demo_proof:null}
-  const id=uuid+'.'+await tag(env,uuid,p)
-  return {id,demo_proof:await proof(env,id,p)}
+  const id=crypto.randomUUID()
+  return {id,demo_proof:p?await proof(env,id,p):null}
 }
 
-async function previousFormat(env:Settings,p:DemoAccount,grant:string){
-  if(p.inheritedGrant && constantTimeEqual(grant,p.inheritedGrant)) return true
-  const [id,signature,...rest]=grant.split('.')
-  return !!signature && !rest.length && constantTimeEqual(signature,await tag(env,id,p))
-}
-
-export async function validDemoGrant(env:Settings,db:D1Database,subject:string,grant:Grant,target:Destination,
-  exchange?:{pendingProof?:string}){
+export async function validDemoGrant(env:Settings,db:D1Database,subject:string,grant:Grant,target:Destination){
   if(!isDemoSubject(subject)) return true
+  if(typeof grant.demo_proof!=='string') return false
   const p=await demoFor(env,db,subject,target)
-  if(!p) return false
-  if(grant.demo_proof!==null) return constantTimeEqual(grant.demo_proof,await proof(env,grant.id,p))
-  if(!await previousFormat(env,p,grant.id)) return false
-  // Status checks are read-only. Commit an upgrade only alongside a successful exchange.
-  if(exchange) exchange.pendingProof=await proof(env,grant.id,p)
-  return true
+  return !!p && constantTimeEqual(grant.demo_proof,await proof(env,grant.id,p))
 }
