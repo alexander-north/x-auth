@@ -62,15 +62,15 @@ function consentPage(consent: PageOptions["consent"], name: string, reviewer=fal
     : "";
 
   const credentials = reviewer ? `<form id="review-login" method="post" data-proof="${escapeHtml(consent.proof)}">
-    <label>Reviewer login<input name="username" required maxlength="80" autocomplete="username"></label>
+    <label>Demo username<input name="username" required maxlength="80" autocomplete="username"></label>
     <label>Password<input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>
     <div class="actions">
       <button type="submit" class="button primary" disabled>Sign in and allow access ${arrow}</button>
       <button type="button" class="button secondary" id="decline-review" disabled>Deny</button>
     </div>
   </form>` : ""
-  return `<h1>${reviewer?'Sample account access':'Approve app access'}</h1>
-    <p class="intro">${reviewer?'Use sample data only. Anyone sharing this login can see its drafts. This does not sign you into the website.':'Review the app and the information it wants to access.'}</p>
+  return `<h1>${reviewer?'Demo account access':'Approve app access'}</h1>
+    <p class="intro">${reviewer?'Use sample data only. Anyone sharing this login can see its data. This does not sign you into the website.':'Review the app and the information it wants to access.'}</p>
     <dl class="details"><dt>${reviewer?'Account':'Signed in as'}</dt><dd>${escapeHtml(consent.email)}</dd>${application}
       ${consent.api?`<dt>Destination API</dt><dd>${escapeHtml(consent.api.name)}<br>${escapeHtml(consent.api.resource)}</dd>`:''}
       <dt>App ID</dt><dd>${escapeHtml(consent.clientId)}</dd>
@@ -78,7 +78,7 @@ function consentPage(consent: PageOptions["consent"], name: string, reviewer=fal
     </dl>
     ${consent.api?`<p>${consent.scopes.includes('offline_access')
       ?'This connection stays active after sign-out. It ends after 30 days without renewal or 90 days from approval.'
-      :'Allow access for five minutes.'} This replaces the previous permissions for this connection. ${reviewer?'Disconnect the app to revoke access.':'You can revoke access from your account.'}</p>`:''}
+      :'Allow access for five minutes.'} This replaces the previous permissions for this connection. ${reviewer?'The demo account may expire sooner. Disconnect the app to revoke access.':'You can revoke access from your account.'}</p>`:''}
     ${scopes ? `<h2>Permissions</h2><ul class="permission-list">${scopes}</ul>` : ""}
     ${credentials || `<div class="actions">
       <button class="button primary" type="button" id="approve" data-proof="${escapeHtml(consent.proof)}" disabled>Allow access ${arrow}</button>
@@ -210,7 +210,7 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   const wordmark = name.startsWith(short + " ")
     ? `${short} <span class="brand-sub">${name.slice(short.length+1)}</span>` : name;
   const page = path === "/review"
-    ? {title:"Sample account",body:consentPage(options.consent,name,true)}
+    ? {title:"Demo account",body:consentPage(options.consent,name,true)}
     : path === "/consent"
     ? options.refusal
       ? { title: options.refusal.pending ? "Access pending" : "Access denied", body: refusalPage(options.refusal) }
@@ -249,7 +249,7 @@ export function renderPage(path: string, options: PageOptions = {}): string {
   <main class="wrap" id="main" tabindex="-1">
     <div class="panel${reading ? " reading" : ""}">
       <div class="panel-content">${body}
-        ${options.review?`<p><a class="account-link" href="${escapeHtml(options.review)}">Use the sample reviewer account</a></p>`:''}</div>
+        ${options.review?`<p><a class="account-link" href="${escapeHtml(options.review)}">Use a demo account</a></p>`:''}</div>
       ${reading ? "" : `<div class="panel-art" aria-hidden="true">
         <div class="orbit orbit-outer"></div>
         <div class="orbit orbit-inner"></div>

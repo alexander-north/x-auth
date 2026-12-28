@@ -4,7 +4,7 @@ An API can let a client use a signed-in person's account for specific actions. E
 
 ## Register the API and client
 
-1. Apply [migrations 0006 through 0008](OPERATIONS.md#delegated-access-migration) before upgrading both Workers. Keep the existing website registration, issuer, keys and callbacks. The website must use public subjects, as created by the dashboard.
+1. Apply [migrations 0006 through 0009](OPERATIONS.md#delegated-access-migration) before upgrading both Workers. Keep the existing website registration, issuer, keys and callbacks. The website must use public subjects, as created by the dashboard.
 2. Add the following property under `vars` in your private Worker configuration. Substitute the actual website client ID from **Applications**. Leave the property unset to keep delegation disabled. The demo always disables it.
 
 ```json
@@ -70,6 +70,8 @@ import * as oauth from 'oauth4webapi'
 const issuer = 'https://auth.example.com/api/auth'
 const resource = 'https://cookbook.example.com/api/mcp'
 const allowedClients = new Set(['example-assistant-client'])
+// Empty by default. Enable a specific registered client only after isolating demo data.
+const demoClients = new Set<string>()
 
 async function authorize(as: oauth.AuthorizationServer, request: Request) {
   if (as.issuer !== issuer || as.jwks_uri !== issuer + '/jwks') throw Error('Untrusted issuer')
@@ -81,19 +83,25 @@ async function authorize(as: oauth.AuthorizationServer, request: Request) {
       claims.iat > Math.floor(Date.now() / 1000)) throw Error('Invalid access token')
 
   const response = await fetch(issuer + '/oauth2/status', {
-    method: 'POST', redirect: 'error', cache: 'no-store',
+    method: 'POST', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(5000),
     headers: {Authorization: request.headers.get('Authorization')!},
     body: new URLSearchParams({resource})
   })
-  if (!response.ok || (await response.json() as {active?: boolean}).active !== true)
-    throw Error('Inactive or unconfirmed grant')
-  return {issuer, sub: claims.sub, scopes: new Set(claims.scope.split(' '))}
+  if (!response.ok || response.redirected) throw Error('Unconfirmed grant')
+  const status = await response.json() as {active?: unknown, account_type?: unknown}
+  if (status.active !== true) throw Error('Inactive grant')
+  const demo = claims.sub.startsWith('reviewer_')
+  if (demo) {
+    if (!/^reviewer_[0-9a-f]{32}$/.test(claims.sub) || status.account_type !== 'reviewer' ||
+        !demoClients.has(claims.client_id)) throw Error('Demo access denied')
+  } else if (status.account_type !== 'user') throw Error('Invalid account type')
+  return {issuer, sub: claims.sub, demo, scopes: new Set(claims.scope.split(' '))}
 }
 ```
 
 The validator checks the signature, access-token type (`at+jwt`), issuer, audience, expiration and required claims. Reject ID tokens and website cookies. Resolve the website account by exact `(iss, sub)` only. Never link by email. For this example require read for viewing, **both** read and write for saving, and deny publishing and deletion. Always check the owner and tenant separately.
 
-The XAuth-specific `delegated_status_endpoint` accepts the bearer token over HTTPS and one form field, `resource`. It returns `{"active":true,"account_type":"user"}` for ordinary access, `{"active":true,"account_type":"reviewer"}` for a [sample reviewer](REVIEWER.md) or `{"active":false}` for inactive access. Before enabling reviewers, enforce the account type and subject checks in that guide. Do not cache success. Reject failures, timeouts, redirects and malformed results. The API needs no OAuth client secret. Use this endpoint for API enforcement even after sign-out. The provider's generic introspection of a JWT that contains a session ID can report it inactive once that session ends.
+The XAuth-specific `delegated_status_endpoint` accepts the bearer token over HTTPS and one form field, `resource`. It returns `{"active":true,"account_type":"user"}` for ordinary access, `{"active":true,"account_type":"reviewer"}` for a [managed demo account](REVIEWER.md) or `{"active":false}` for inactive access. Before enabling demo accounts, enforce the account type and subject checks in that guide. Do not cache success. Reject failures, timeouts, redirects and malformed results. The API needs no OAuth client secret. Use this endpoint for API enforcement even after sign-out. The provider's generic introspection of a JWT that contains a session ID can report it inactive once that session ends.
 
 People can end individual connections at **My account → API connections**. Website logout rules are unchanged. Revoking a connection, blocking an account, disabling the client, replacing a grant or withdrawing website access ends renewal and online authorization. Clients can also revoke the current refresh credential at the discovered revocation endpoint with `token_type_hint=refresh_token`. Sending a signed JWT to that endpoint does not revoke it. An offline consumer can continue accepting a withdrawn token for its remaining lifetime, at most **five minutes plus configured clock tolerance**. Require the online check for immediate enforcement.
 

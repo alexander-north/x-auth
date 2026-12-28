@@ -62,6 +62,12 @@ Apply `0006_delegation.sql` and `0007_delegated_refresh.sql` in order before upg
 
 Leave `DELEGATED_APIS` unset until you have reviewed the [API registrations and validation policy](DELEGATION.md). To retire an API, disable its clients in the dashboard before removing its configuration. This also ends their grants. For rollback, first stop accepting new API requests at the resource, disable the clients and remove the configuration. Leave both migrations in place. Disable any clients with refresh permission before rolling back to an issuer that does not understand renewable grants. Previously issued JWTs can remain valid offline for five minutes plus any validator clock tolerance.
 
-### Reviewer accounts
+### Managed demo accounts
 
-Apply `0008_reviewers.sql` after 0007 before upgrading the issuer. It adds an empty table, index and triggers. Existing identities, registrations, sessions and grants stay in place. Keep the original reviewer secret unchanged during rollout. Check issuer health, registration metadata and the existing connection before using the optional [reviewer import](REVIEWER.md#upgrade-an-existing-single-reviewer). Do not start a new authorization to check a shared reviewer because it would replace the current connection. A rollback before import can use the old Worker and leave the additive migration installed. After import or rotation, follow the downgrade safeguards in the reviewer guide.
+Apply `0008_reviewers.sql` and then `0009_demo_accounts.sql` before upgrading the issuer. Migration 0009 adds optional descriptions and expiry, creates missing unverified identity records for previously provisioned logins and prevents enrollment of providers and passkeys for reserved subjects. It grants no permissions. Existing grants, subjects, credentials and deadlines stay intact. A configuration-only account keeps working until the operator chooses [dashboard import](REVIEWER.md#upgrade-an-existing-single-reviewer).
+
+Keep the original binding unchanged. Check health, discovery and status on an existing connection without starting another authorization for that account. Test fresh approval with a separate disposable identity. Check withdrawal and renewal at the actual API. Keep the live demo in its own database with delegation disabled.
+
+The recovery inventory can include synthetic user records and explicit admission grants. It omits the demo account table, password verifiers and delegated connections. Keep operator records securely and review subject ownership before any recovery.
+
+Before rolling back to a Worker that ignores expiry, disable all time-limited demo accounts and verify inactivity. For rollback across the managed-account boundary, disable affected accounts, verify revocation and remove the binding first. Leave the schema installed. Never restore a superseded legacy secret.

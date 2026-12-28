@@ -1,9 +1,14 @@
+import {isWebsiteSubject} from '../../packages/client/src/index.ts'
+
 // Only this deployment has demo_visits and demo_origin. No archive binding.
 export interface DemoDatabase { DB:D1Database; ORIGIN:string; ADMIN_USER_ID?:string }
 
 export async function active(env:DemoDatabase,subject:string,issued:number) {
+  if(!isWebsiteSubject(subject)) return false
   return !!await env.DB.prepare(
-    'SELECT 1 FROM demo_visits WHERE subject=? AND ended<? AND EXISTS (SELECT 1 FROM demo_origin WHERE origin=?)'
+    `SELECT 1 FROM demo_visits v WHERE v.subject=? AND v.ended<?
+      AND EXISTS (SELECT 1 FROM demo_origin WHERE origin=?)
+      AND NOT EXISTS (SELECT 1 FROM blocked_accounts WHERE subject=v.subject)`
   ).bind(subject,issued,env.ORIGIN).first()
 }
 

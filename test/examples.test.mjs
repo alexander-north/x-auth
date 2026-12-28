@@ -3,14 +3,15 @@ import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import {identity,timeLeft} from '../examples/page.ts'
 import appA from '../examples/app-a/src/index.ts'
+import appB from '../examples/app-b/src/index.ts'
 import live from '../examples/live/app.ts'
 import {createCookieCodec,sessionCookie} from '../packages/client/src/cookies.ts'
 
 const ISSUER='https://auth.example.org/api/auth', APP_ORIGIN='https://app.example.org'
 const env={ISSUER,APP_ORIGIN,OTHER_ORIGIN:'https://other.example.net',CLIENT_ID:'fixture',CLIENT_SECRET:'fixture',
   SESSION_SECRET:randomBytes(32).toString('base64url')}
-async function signedIn(maxAge){
-  const session={issuer:ISSUER,sub:'subject',name:'<img src=x>',email:'jamie@example.test',expiresAt:Math.floor(Date.now()/1000)+maxAge}
+async function signedIn(maxAge,sub='subject'){
+  const session={issuer:ISSUER,sub,name:'<img src=x>',email:'jamie@example.test',expiresAt:Math.floor(Date.now()/1000)+maxAge}
   const value=await createCookieCodec(env.SESSION_SECRET,[APP_ORIGIN,ISSUER,env.CLIENT_ID]).seal(sessionCookie,session)
   return new Request(APP_ORIGIN+'/',{headers:{cookie:sessionCookie+'='+value}})
 }
@@ -44,4 +45,23 @@ test('live demo app hides an identity whose account check fails',async()=>{
   const rejected=await visit(false)
   assert.match(rejected,/Signed out/)
   assert.doesNotMatch(rejected,/jamie@example\.test/)
+})
+
+test('example websites reject delegated demo sessions before displaying or looking up the account',async()=>{
+  const request=await signedIn(1800,'reviewer_'+'a'.repeat(32))
+  for(const app of [appA,appB]){
+    const me=await app.fetch(new Request(APP_ORIGIN+'/me',{headers:request.headers}),env)
+    assert.equal(me.status,401)
+    const home=await (await app.fetch(request,env)).text()
+    assert.match(home,/Signed out/)
+    assert.doesNotMatch(home,/jamie@example\.test/)
+  }
+  let checks=0
+  for(const APP of ['workspace','analytics']){
+    const home=await (await live.fetch(request,{...env,APP,REQUESTS:{limit:async()=>({success:true})},
+      SESSIONS:{valid:async()=>{checks++;return true}}})).text()
+    assert.match(home,/Signed out/)
+    assert.doesNotMatch(home,/jamie@example\.test/)
+  }
+  assert.equal(checks,0)
 })

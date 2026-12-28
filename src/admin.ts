@@ -1,5 +1,5 @@
-import {manageReviewer} from './reviewer-admin.ts'
-import {configuredReviewer,reviewersEnabled} from './reviewer-policy.ts'
+import {manageDemoAccount} from './demo-admin.ts'
+import {legacyDemo,demoAccountsEnabled,isDemoSubject} from './demo-policy.ts'
 import {branding} from './branding.ts'
 import {dashboard} from './dashboard.ts'
 import {registeredAPIs,exactHttps,permitted,tokenLifetime} from './delegation.ts'
@@ -25,7 +25,7 @@ export async function admin(request:Request, env:Settings & {DB:D1Database;INTER
     const action=field('action'), id=field('client'), target=field('target')
     const model=field('model') as AccessModel
     const invalid=()=>new Response('Invalid application settings',{status:400})
-    if(action.startsWith('reviewer-')) return manageReviewer(env,input)
+    if(action.startsWith('reviewer-')) return manageDemoAccount(env,input)
     if(action==='lookup'){
       if(!target || target.length>320) return invalid()
       const user=await db.prepare('SELECT id,email,emailVerified FROM user WHERE email=? COLLATE NOCASE')
@@ -95,7 +95,8 @@ export async function admin(request:Request, env:Settings & {DB:D1Database;INTER
       ])
       return Response.redirect(env.ORIGIN+'/admin#apps',303)
     }
-    if(action==='grant' && !await db.prepare('SELECT 1 FROM user WHERE id=? AND emailVerified=1').bind(target).first()) return invalid()
+    if(action==='grant' && (isDemoSubject(target) ||
+      !await db.prepare('SELECT 1 FROM user WHERE id=? AND emailVerified=1').bind(target).first())) return invalid()
     if((action==='invite' || action==='uninvite') && !/^[^\s@]+@[^\s@]+$/.test(target)) return invalid()
     const ops={grant:grantAccess,invite:inviteAccess,uninvite:revokeInvite}
     if(action==='mode' && models.includes(target as AccessModel)) await setAccessModel(db,id,target as AccessModel)
@@ -105,5 +106,5 @@ export async function admin(request:Request, env:Settings & {DB:D1Database;INTER
     return Response.redirect(env.ORIGIN+'/admin',303)
   }
   return dashboard(request,db,env.ADMIN_USER_ID!,!!env.DEMO_MODE,env.DEMO_MODE==='public',branding(env).name,!fresh,registeredAPIs(env),
-    env.INTERACTIVE && reviewersEnabled(env)?{legacy:configuredReviewer(env)?.subject}:undefined)
+    env.INTERACTIVE && demoAccountsEnabled(env)?{legacy:legacyDemo(env)?.subject}:undefined)
 }

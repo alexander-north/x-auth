@@ -2,13 +2,13 @@ import {constantTimeEqual,makeSignature,verifyPassword} from 'better-auth/crypto
 import {verifyOAuthQueryParams} from '@better-auth/oauth-provider'
 import {createAuth,type Settings} from './auth.ts'
 import {consentContext,decide,delegation,destination} from './delegation.ts'
-import {candidates,reviewersEnabled} from './reviewer-policy.ts'
+import {candidates,demoAccountsEnabled} from './demo-policy.ts'
 import {renderPage} from './ui.ts'
 
 type Env=Settings & {DB:D1Database;INTERACTIVE?:RateLimit}
 
 async function invitation(env:Env,params:URLSearchParams){
-  if(!env.INTERACTIVE || !reviewersEnabled(env) || !params.get('client_id') || !params.get('state') ||
+  if(!env.INTERACTIVE || !demoAccountsEnabled(env) || !params.get('client_id') || !params.get('state') ||
     params.get('response_type')!=='code' || params.get('code_challenge_method')!=='S256' ||
     !/^[\w-]{43}$/.test(params.get('code_challenge')??'') ||
     !params.get('prompt')?.split(' ').includes('consent') ||
@@ -21,11 +21,11 @@ async function invitation(env:Env,params:URLSearchParams){
   return policies.length?{policies,link}:null
 }
 
-export async function reviewLink(env:Env,params:URLSearchParams){
+export async function demoLink(env:Env,params:URLSearchParams){
   return await invitation(env,params)?'/review?'+params:undefined
 }
 
-export async function review(request:Request,env:Env){
+export async function demoConsent(request:Request,env:Env){
   const deny=()=>new Response(null,{status:403})
   const query=new URL(request.url).searchParams
   const invite=await invitation(env,query)
@@ -36,7 +36,7 @@ export async function review(request:Request,env:Env){
     consentContext(query.toString(),link)]),env.BETTER_AUTH_SECRET)
   if(request.method==='GET'){
     return new Response(renderPage('/review',{brand:env,consent:{
-      proof,email:'Sample reviewer',clientId:link.client,applicationName:link.name,api:link.api,
+      proof,email:'Demo account',clientId:link.client,applicationName:link.name,api:link.api,
       destination:new URL(link.redirect).host,scopes:link.scope.split(' ')
     }}),{headers:{'Content-Type':'text/html; charset=utf-8'}})
   }
@@ -64,8 +64,8 @@ export async function review(request:Request,env:Env){
   const subject=policy.subject
 
   const auth=createAuth(env,env.DB,false,{review:{
-    subject,query:query.toString(),
+    subject,legacy:!policy.generation,query:query.toString(),
     complete:(id,submit)=>decide(env,link,{id:subject,email:'',emailVerified:false},id,query,true,submit,policy)
   }})
-  return auth.api.approveReviewer({asResponse:true})
+  return auth.api.approveDemo({asResponse:true})
 }

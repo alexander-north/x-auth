@@ -112,6 +112,8 @@ The issuer checks admission again at token exchange. Withdrawing access also del
 
 An operator can opt in to [OAuth access for registered APIs and MCP servers](DELEGATION.md). People review the client, API and requested permissions before granting access. Access tokens last five minutes. With explicit offline consent, the client can renew them automatically until 30 days of inactivity or 90 days from approval. They can end it from their account without signing out of the website. APIs that need immediate revocation must check current status on every request.
 
+[Managed demo accounts](REVIEWER.md) let an operator provide isolated sample access to one registered API client. The feature is opt-in. Demo credentials cannot sign in to websites.
+
 ## Contributing
 
 Start with [the contribution guide](CONTRIBUTING.md). Use synthetic examples and review the [security policy](SECURITY.md) before reporting a concern.

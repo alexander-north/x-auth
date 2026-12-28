@@ -236,7 +236,7 @@ function setupReview(){
       location.assign(url)
     }catch{
       form.reset()
-      showStatus(document.getElementById('status'),'Could not continue. Check your reviewer login or restart from the app.',true)
+      showStatus(document.getElementById('status'),'Could not continue. Check your demo credentials or restart from the app.',true)
       busy(false)
     }
   }

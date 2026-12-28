@@ -1,32 +1,34 @@
 import {APIError,createAuthEndpoint,dispatchAuthEndpoint} from 'better-auth/api'
 import type {oauthProvider} from '@better-auth/oauth-provider'
-import {isReviewer} from './reviewer-policy.ts'
+import {isDemoSubject} from './demo-policy.ts'
 
 // Only constructed after the dedicated route authenticates this exact subject
 // and verifies the signed request and consent proof. No public plugin endpoint.
-export interface VerifiedReview {
+export interface VerifiedDemo {
   subject:string
+  legacy:boolean
   query:string
   complete:(sessionId:string,submit:()=>Promise<Response>)=>Promise<Response>
 }
 
-export function reviewerSignIn(provider:ReturnType<typeof oauthProvider>,review?:VerifiedReview){
+export function demoSignIn(provider:ReturnType<typeof oauthProvider>,review?:VerifiedDemo){
   const deny=()=>new Response(null,{status:403})
   return {
-    id:'reviewer-consent',
+    id:'demo-consent',
     endpoints:{
-      approveReviewer:createAuthEndpoint.serverOnly({method:'POST'},async ctx=>{
-        if(!review || !isReviewer(review.subject)) throw new APIError('FORBIDDEN')
+      approveDemo:createAuthEndpoint.serverOnly({method:'POST'},async ctx=>{
+        if(!review || !isDemoSubject(review.subject)) throw new APIError('FORBIDDEN')
         const {subject,query,complete}=review
         const {internalAdapter:accounts,adapter}=ctx.context
         const email=subject+'@review.invalid'
         let user=await accounts.findUserById(subject)
-        if(!user){
+        if(!user && review.legacy){
+          // Only a legacy secret can sign in before dashboard provisioning.
           // The configured subject is the durable owner key, including after an upgrade.
           const now=new Date()
           try{
             await adapter.create({model:'user',forceAllowId:true,data:{
-              id:subject,email,emailVerified:false,name:'Sample reviewer',createdAt:now,updatedAt:now
+              id:subject,email,emailVerified:false,name:'Demo account',createdAt:now,updatedAt:now
             }})
           }catch(error){
             // Only tolerate a concurrent first approval that created the same user.

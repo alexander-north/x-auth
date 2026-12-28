@@ -1,4 +1,5 @@
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers'
+import {isWebsiteSubject} from '../../packages/client/src/index.ts'
 import issuer from '../../src/index.ts'
 import {createAuth} from '../../src/auth.ts'
 import {active,cleanupDemo,resetDemo} from './maintenance.ts'
@@ -17,7 +18,7 @@ async function reset(req:Request,env:Env){
   const deny=()=>new Response('Sign in again to reset your demo.',{status:403})
   if(req.method!=='POST'||req.headers.get('Origin')!==env.ORIGIN||req.headers.get('X-XAuth')!=='1')return deny()
   const current=await createAuth(env,env.DB).api.getSession({headers:req.headers})
-  if(!current?.user.emailVerified)return deny()
+  if(!current?.user.emailVerified || !isWebsiteSubject(current.user.id))return deny()
   const sub=current.user.id
   await resetDemo(env.DB,sub)
   return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}})
