@@ -22,7 +22,7 @@ npx wrangler deploy --config ops/wrangler.local.jsonc
 - Audit entries use a fixed event vocabulary and can include a subject, client, status, timestamp or opaque failure reference. The dashboard looks up names at read time. Avoid HTTP logging of credentials, callback URLs, IP addresses and request bodies.
 - Cleanup removes at most 5,000 expired records per table per run. This covers sessions, tokens, verification records and client assertions. Audit entries and revoked invitations expire after 30 days, pending requests after 90 days. Recheck a backlog after the next run.
 - The example limits are 20 interactive or 180 protocol requests per minute per client and action, per Cloudflare location. An IPv4 address or an IPv6 /64 network counts as one client. Request entries in the audit log are sampled per client and event at the `AUDIT_LIMIT` rate, so treat their counts as a minimum. Sign-ins, issued tokens and access changes are recorded in the database and never sampled. Limits are approximate. They do not stop a flood spread over many networks. Add Cloudflare rate limiting or WAF rules on the issuer hostname for that. Review shared egress and namespace IDs before deploying. Body size is capped at 64 KiB.
-- For changes, apply forward migrations first, deploy the compatible Worker and verify private sign-in and denial. Keep a known-good Worker version for rollback. Rolling back code cannot undo a deletion.
+- Follow each migration's rollout order. [Migration 0011](#managed-demo-accounts) follows issuer deployment. For additive changes, apply forward migrations first, deploy the compatible Worker and verify private sign-in and denial. Keep a known-good Worker version for rollback. Rolling back code cannot undo a deletion.
 
 ## Upgrading to account controls
 
@@ -64,18 +64,21 @@ Leave `DELEGATED_APIS` unset until you have reviewed the [API registrations and 
 
 ### Managed demo accounts
 
-Apply `0008_reviewers.sql`, `0009_demo_accounts.sql` and `0010_demo_proof.sql` in order before upgrading the issuer. Migration 0009 adds optional descriptions and expiry, creates missing unverified identity records for previously provisioned logins and prevents enrollment of providers and passkeys for reserved subjects. It grants no permissions. Existing grants, subjects, credentials and deadlines stay intact. If the issuer still uses a JSON policy, [finish the import on the previous release](REVIEWER.md#upgrade-an-existing-single-reviewer) before upgrading.
+For a fresh database, apply all migrations in order. For upgrades, complete any [single reviewer import](REVIEWER.md#upgrade-an-existing-single-reviewer) first. Migration 0009 adds labels, expiry and safeguards against linking personal sign-in methods. Migration 0010 adds a separate proof for demo grants. The proof binds the entire opaque grant ID to the subject and current account generation.
 
-Only `REVIEWER_ACCESS=managed` enables demo accounts. Check health, discovery and status on an existing connection without starting another authorization for that account. Test fresh approval with a separate disposable identity. Check withdrawal and renewal at the actual API. Keep the live demo in its own database with delegation disabled.
-
-Migration 0010 adds a nullable proof without changing a grant ID or its refresh family. During rollout, the issuer also writes the previous ID format. The temporary delegated_previous_writer trigger clears a stale proof if a previous issuer replaces the ID on a new approval. Existing revocation triggers remain in force. Existing demo connections upgrade automatically on successful exchange. Verify a second renewal and check for outstanding grants with the query below. Let unused approvals expire or renew through their existing client. Never edit grant IDs or update accounts to backfill proofs. Both operations revoke access.
+1. Apply migrations through **0010 only** with the [transition release](https://github.com/alexander-north/x-auth/tree/caa4895cbdd7af3540f16ab0f442f2e361b562ab). An installer with later migrations will also attempt cleanup.
+2. Deploy the transition issuer. Use each existing client to renew its connection. The first successful exchange saves a proof. Verify another renewal with the same grant, family and maximum deadline. Status reads alone do not upgrade grants. Let unused approvals expire. Editing grant IDs or updating accounts revokes access.
+3. Check that the query below returns zero. This checks proof presence and length. The issuer verifies signatures during exchange, renewal and online status.
+4. Deploy the current issuer to all traffic. Confirm existing connections work, then apply **0011**. It refuses cleanup if any live demo grants still lack a complete proof and removes the temporary trigger and obsolete account column. Verify renewal again. Before 0011, rollback is limited to the transition release. After 0011, use a proof-only issuer or roll forward. Older admin code writes the removed column.
 
 ```sql
 SELECT count(*) AS pending FROM delegated_grants
-WHERE subject GLOB 'reviewer_*' AND demo_proof IS NULL
+WHERE subject GLOB 'reviewer_*' AND (demo_proof IS NULL OR length(demo_proof)<>44)
   AND expires > unixepoch() AND max_expires > unixepoch();
 ```
 
+Only `REVIEWER_ACCESS=managed` enables demo accounts. Check health, discovery and status on an existing connection without starting another authorization for that account. Test fresh approval with a separate disposable identity. Check withdrawal and renewal at the actual API. Keep the live demo in its own database with delegation disabled.
+
 The recovery inventory can include synthetic user records and explicit admission grants. It omits the demo account table, password verifiers and delegated connections. Keep operator records securely and review subject ownership before any recovery.
 
-Before rolling back to a Worker that ignores expiry, disable all time-limited demo accounts and verify inactivity. For rollback across the managed-account boundary, disable affected accounts, verify revocation and remove the binding first. Leave the schema installed. Never restore a superseded legacy secret.
+Leave the schema installed and never restore a superseded legacy secret.

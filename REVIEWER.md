@@ -6,7 +6,7 @@ A demo login cannot start a website session, link a provider, enroll a passkey o
 
 ## Enable the feature
 
-1. Apply the [database migrations](OPERATIONS.md#delegated-access-migration) through `0010_demo_proof.sql` before updating the issuer. Register a [dedicated OAuth client](DELEGATION.md) with one exact HTTPS callback, S256 PKCE and the minimum scopes. Preserve the website registration.
+1. Follow the [migration sequence](OPERATIONS.md#managed-demo-accounts) through 0011. Register a [dedicated OAuth client](DELEGATION.md) with one exact HTTPS callback, S256 PKCE and the minimum scopes. Preserve the website registration.
 2. Check the receiving API against the contract below with disposable accounts. Test a personal account as well. Leave the feature off for any API that cannot isolate demo data.
 3. Keep the `INTERACTIVE` rate limiter. Login and management require it. Budget for password verification in the Worker and monitor throttling.
 4. Set the private Worker binding `REVIEWER_ACCESS` to the literal string `managed`. Leave it unset to disable all demo access. Disable individual accounts before removing the binding if access must stay revoked when the feature returns. Any value other than `managed` disables demo access, including an old JSON configuration.
@@ -26,9 +26,9 @@ Use a separate account for each audience. Copy the subject from the dashboard to
 
 ## Upgrade an existing single reviewer
 
-**Before deploying this version**, check the current binding. If it already reads `managed`, no conversion is needed. If it contains a JSON policy, use the [last release with dashboard import](https://github.com/alexander-north/x-auth/tree/e833bfa381d1104f63fbf5f883e86609d3d7b740) first. Follow its [upgrade instructions](https://github.com/alexander-north/x-auth/blob/e833bfa381d1104f63fbf5f883e86609d3d7b740/REVIEWER.md#upgrade-an-existing-single-reviewer) through import, connection verification and switching the binding to `managed`. Do not start a fresh authorization to test an existing connection.
+**Before deploying this version**, check the current binding. If it already reads `managed`, proceed to the [grant upgrade](OPERATIONS.md#managed-demo-accounts). If it contains a JSON policy, use the [last release with dashboard import](https://github.com/alexander-north/x-auth/tree/e833bfa381d1104f63fbf5f883e86609d3d7b740) first. Follow its [upgrade instructions](https://github.com/alexander-north/x-auth/blob/e833bfa381d1104f63fbf5f883e86609d3d7b740/REVIEWER.md#upgrade-an-existing-single-reviewer) through import, connection verification and switching the binding to `managed`. Do not start a fresh authorization to test an existing connection.
 
-The exact grant saved during import remains usable under the account's current policy and original maximum lifetime. Migration 0010 adds a proof bound to the full grant ID, subject and account generation. New approvals get a proof immediately. For existing grants the issuer saves it on the next successful exchange or renewal. Status reads never perform an upgrade. Verify a second renewal with the same grant before retiring the previous format. Disconnect, rotate or disable the account to revoke the imported connection. Never restore the old secret.
+After import, [upgrade existing grants](OPERATIONS.md#managed-demo-accounts) before deploying this release. Every demo grant must carry a proof bound to its full opaque ID, subject and current account generation. Existing connections retain their original maximum lifetime. Disconnect, rotate or disable the account to revoke access. Never restore the old secret.
 
 ## API and sign-in contract
 

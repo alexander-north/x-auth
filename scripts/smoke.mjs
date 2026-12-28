@@ -14,7 +14,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:'.wran
   bindings:{ORIGIN,DELEGATED_APIS,REVIEWER_ACCESS:'managed',BETTER_AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture'}}))
 try {
  const db=await mf.getD1Database('DB')
- for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation','0007_delegated_refresh','0008_reviewers','0009_demo_accounts','0010_demo_proof']){
+ for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation','0007_delegated_refresh','0008_reviewers','0009_demo_accounts','0010_demo_proof','0011_retire_inherited_grant']){
   const sql=readFileSync('migrations/'+file+'.sql','utf8')
   await db.batch(sql.split(file>='0004'?/;\r?\n(?=CREATE |ALTER |UPDATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
  }

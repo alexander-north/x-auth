@@ -850,29 +850,19 @@ test('managed reviewers on one client keep independent sessions, scopes and refr
   assert.equal((await renew(fresh.refresh_token)).status,200)
 })
 
-test('a previous Worker replacing an approval cannot carry over the prior proof',async t=>{
-  const {db,approveReview}=await managedFixture(t,{withSample:true})
-  await approveReview()
-  const grant=()=>db.prepare('SELECT demo_proof FROM delegated_grants').first('demo_proof')
-  assert.ok(await grant())
-  await db.prepare('UPDATE delegated_grants SET id=id').run()
-  assert.ok(await grant())
-  // Before 0010 the consent upsert replaced the ID without writing demo_proof.
-  await db.prepare('UPDATE delegated_grants SET id=?').bind(crypto.randomUUID()).run()
-  assert.equal(await grant(),null)
-})
-
-test('previous generation-bound IDs upgrade only on exchange',async t=>{
-  const {db,connect,renew,check}=await managedFixture(t,{withSample:true})
+test('demo grants require a proof for code exchange, status and renewal',async t=>{
+  const {db,approveReview,connect,check,renew}=await managedFixture(t,{withSample:true})
+  const clear=()=>db.prepare('UPDATE delegated_grants SET demo_proof=NULL').run()
+  const flow=await approveReview()
+  const {id,demo_proof}=await db.prepare('SELECT id,demo_proof FROM delegated_grants').first()
+  assert.match(id,/^[0-9a-f-]{36}$/)
+  assert.ok(demo_proof)
+  await clear()
+  assert.equal((await flow.redeem()).status,400)
   const token=await connect()
-  const grant=()=>db.prepare('SELECT id,demo_proof FROM delegated_grants').first()
-  const before=await grant()
-  assert.ok(before.demo_proof)
-  await db.prepare('UPDATE delegated_grants SET demo_proof=NULL').run()
-  assert.deepEqual(await check(token.access_token),{active:true,account_type:'reviewer'})
-  assert.equal((await grant()).demo_proof,null)
-  assert.equal((await renew(token.refresh_token)).status,200)
-  assert.deepEqual(await grant(),before)
+  await clear()
+  assert.deepEqual(await check(token.access_token),{active:false})
+  assert.equal((await renew(token.refresh_token)).status,400)
 })
 
 test('a demo proof cannot authorize a replacement grant, even for the same account',async t=>{
@@ -892,47 +882,25 @@ test('a demo proof cannot authorize a replacement grant, even for the same accou
   assert.equal((await renew(token.refresh_token)).status,400)
 })
 
-test('only the exact imported grant survives, with normal renewal and withdrawal',async t=>{
-  const {db,policy,connect,check,renew,validate,manage,row,approveReview}=await managedFixture(t,{withSample:true})
-  // Model the persisted post-import state without implementing legacy issuance.
-  const inherited=crypto.randomUUID()+'.'+randomBytes(32).toString('base64')
-  await db.prepare('UPDATE reviewer_accounts SET inheritedGrant=? WHERE subject=?').bind(inherited,policy.subject).run()
-  // Seed the ID before token exchange. Replacing an issued ID revokes its refresh family.
-  const redeemAs=async id=>{
-    const {redeem}=await approveReview()
-    await db.prepare('UPDATE delegated_grants SET id=?,demo_proof=NULL WHERE subject=?').bind(id,policy.subject).run()
-    return redeem()
-  }
-  assert.equal((await redeemAs(inherited+'x')).status,400)
-  const issued=await redeemAs(inherited)
-  assert.equal(issued.status,200)
-  const token=await issued.json()
+test('a migrated opaque ID renews and disconnects with the same proof rules as a new grant',async t=>{
+  const {db,settings,policy,approveReview,check,renew,manage}=await managedFixture(t,{withSample:true})
+  const {makeSignature}=await import('better-auth/crypto')
+  const {redeem}=await approveReview()
+  const id=crypto.randomUUID()+'.'+randomBytes(32).toString('base64')
+  const proof=await makeSignature(JSON.stringify(['x-auth/demo-grant/v1',id,policy.subject,policy.generation]),settings.BETTER_AUTH_SECRET)
+  await db.prepare('UPDATE delegated_grants SET id=?,demo_proof=? WHERE subject=?').bind(id,proof,policy.subject).run()
   const grant=()=>db.prepare('SELECT id,family,max_expires,demo_proof FROM delegated_grants WHERE subject=?').bind(policy.subject).first()
   const before=await grant()
-  assert.equal(before.id,inherited)
-  assert.ok(before.demo_proof)
-  // Reproduce an already issued credential from before 0010.
-  await db.prepare('UPDATE delegated_grants SET demo_proof=NULL WHERE id=?').bind(inherited).run()
+  const token=await (await redeem()).json()
   assert.deepEqual(await check(token.access_token),{active:true,account_type:'reviewer'})
-  assert.equal((await grant()).demo_proof,null)
-  const rotated=await renew(token.refresh_token)
-  assert.equal(rotated.status,200)
+  const response=await renew(token.refresh_token)
+  assert.equal(response.status,200)
+  const newer=await response.json()
   assert.deepEqual(await grant(),before)
-  const next=await rotated.json()
-  const again=await renew(next.refresh_token)
-  assert.equal(again.status,200)
-  const newer=await again.json()
-  assert.equal((await validate(newer.access_token)).sub,policy.subject)
-  assert.deepEqual(await grant(),before)
-  // A present but invalid proof must never downgrade to the inherited ID.
-  await db.prepare("UPDATE delegated_grants SET demo_proof='invalid' WHERE id=?").bind(inherited).run()
-  assert.deepEqual(await check(newer.access_token),{active:false})
-  await db.prepare('UPDATE delegated_grants SET demo_proof=? WHERE id=?').bind(before.demo_proof,inherited).run()
+  assert.deepEqual(await check(newer.access_token),{active:true,account_type:'reviewer'})
   assert.equal((await manage(policy,'disconnect')).status,303)
-  assert.equal((await row(policy.username)).inheritedGrant,null)
   assert.deepEqual(await check(newer.access_token),{active:false})
   assert.equal((await renew(newer.refresh_token)).status,400)
-  assert.equal((await validate((await connect()).access_token)).sub,policy.subject)
 })
 
 test('reviewer operator controls validate the registration and prevent secret exposure',async t=>{
