@@ -38,6 +38,7 @@ export async function manageDemoAccount(env:Env,input:FormData){
       JOIN user u ON u.id=r.subject AND u.emailVerified=0 AND u.email=r.subject||'@review.invalid'
       JOIN oauthClient c ON c.clientId=r.clientId AND NOT coalesce(c.disabled,0)
       JOIN oauthClient w ON w.clientId=r.websiteClientId AND NOT coalesce(w.disabled,0)
+      JOIN oauthResource api ON api.identifier=r.resource AND NOT coalesce(api.disabled,0)
       JOIN oauthClientResource l ON l.clientId=r.clientId AND l.resourceId=r.resource
         AND json_extract(l.metadata,'$.website')=r.websiteClientId
       WHERE r.subject=? AND r.generation=? AND r.disabled=0 AND r.websiteClientId=? AND r.resource=?

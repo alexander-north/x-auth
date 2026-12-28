@@ -957,6 +957,27 @@ test('demo provisioning requires a separate restricted grant and never permits w
   await assert.rejects(db.prepare("INSERT INTO passkey(id,userId,publicKey,credentialID,counter,deviceType,backedUp) VALUES('p',?,'test','test',0,'test',0)").bind(subject).run(),/cannot enroll passkeys/)
 })
 
+test('retired or remapped resources cannot accept demo account grants',async t=>{
+  const {db,site,settings,manage,add,headers,send}=await managedFixture(t)
+  settings.REVIEWER_ACCESS='managed'
+  const website=site.client_id
+  await setAccessModel(db,website,'private')
+  const login=await add('retired')
+  const unavailable=async()=>{
+    const page=await (await send('/admin',{headers})).text()
+    assert.match(page,/retired · [^<]+<em>Unavailable<\/em>/)
+    assert.ok(!page.includes('reviewer-grant'))
+    assert.equal((await manage(login,'grant',{resource,website})).status,400)
+  }
+  await db.prepare('UPDATE oauthResource SET disabled=1 WHERE identifier=?').bind(resource).run()
+  await unavailable()
+  await db.prepare('UPDATE oauthResource SET disabled=0 WHERE identifier=?').bind(resource).run()
+  settings.DELEGATED_APIS[0]={...settings.DELEGATED_APIS[0],websiteClientId:'another-website'}
+  await unavailable()
+  settings.DELEGATED_APIS.shift()
+  await unavailable()
+})
+
 test('demo disconnect ends the current connection and invalidates open forms without changing credentials',async t=>{
   const {connect,manage,approveReview,check,add,renew,begin,row,db}=await managedFixture(t)
   const login=await add('temporary')

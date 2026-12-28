@@ -44,9 +44,15 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
   const users=people.results as unknown as Person[], clients=apps.results as unknown as App[]
   const access=links.results as unknown as Link[]
   const counts=summary.results[0] as Record<string,number>
-  const delegates=apis.length?(await db.prepare(`SELECT c.clientId,c.name,c.scopes,c.redirectUris,l.resourceId FROM oauthClientResource l
+  const delegates=apis.length?(await db.prepare(`SELECT c.clientId,c.name,c.scopes,c.redirectUris,l.resourceId,
+    json_extract(l.metadata,'$.website') website,coalesce(r.disabled,0) retired
+    FROM oauthClientResource l JOIN oauthResource r ON r.identifier=l.resourceId
     JOIN oauthClient c ON c.clientId=l.clientId WHERE NOT coalesce(c.disabled,0) ORDER BY c.name`)
-    .all<{clientId:string,name:string,scopes:string,redirectUris:string,resourceId:string}>()).results:[]
+    .all<{clientId:string,name:string,scopes:string,redirectUris:string,resourceId:string,website:string,retired:number}>()).results:[]
+  // Keep the disable control available even for links that cannot accept new accounts.
+  const demoClients=delegates.filter(c=>!c.retired &&
+    apis.some(api=>api.resource===c.resourceId && api.websiteClientId===c.website) &&
+    clients.some(site=>site.client_id===c.website && !site.disabled))
   const demoRows=demoAccounts && !stale?(await db.prepare(`SELECT r.subject,r.username,r.label,r.clientId,r.websiteClientId,
     r.resource,r.redirectUri,r.scopes,r.generation,r.disabled,r.expiresAt,c.name,
     EXISTS(SELECT 1 FROM blocked_accounts WHERE subject=r.subject) blocked,
@@ -66,7 +72,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
       const bound=field('target',r.subject)+field('generation',r.generation)
       const expiry=r.expiresAt===null?'':new Date(r.expiresAt*1000).toISOString().slice(0,10)
       const status=r.blocked?'Blocked':r.disabled?'Disabled':r.expiresAt!==null && r.expiresAt<=Date.now()/1000?'Expired':
-        !site || site.disabled || !delegates.some(c=>c.clientId===r.clientId && c.resourceId===r.resource)?'Unavailable':
+        !site || !demoClients.some(c=>c.clientId===r.clientId && c.resourceId===r.resource && c.website===r.websiteClientId)?'Unavailable':
         site.model!=='public' && !granted?'Needs approval':'Enabled'
       return `<details class="item"><summary>${escape(r.label||r.username)} · ${escape(r.name)} <em>${status}</em></summary>
         <p>Username <code>${escape(r.username)}</code><br>Subject <code>${escape(r.subject)}</code><br>
@@ -84,7 +90,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
     }).join('')}
     <details class="item"><summary>Create demo account</summary>
     <p>Choose an API client. Confirm the callback and limit permissions to those needed. Grant access separately for restricted apps.</p>
-    ${delegates.map(c=>`<details class="item"><summary>${escape(c.name)} · <code>${escape(c.clientId)}</code></summary>
+    ${demoClients.map(c=>`<details class="item"><summary>${escape(c.name)} · <code>${escape(c.clientId)}</code></summary>
       <p>${escape(c.resourceId)}<br>${escape(JSON.parse(c.redirectUris)[0])}</p>
       <form method="post">${field('client',c.clientId)}${field('resource',c.resourceId)}${field('redirect',JSON.parse(c.redirectUris)[0])}
         <label>Description <input name="label" maxlength="80"></label>
