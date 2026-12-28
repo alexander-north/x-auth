@@ -4,7 +4,7 @@ An API can let a client use a signed-in person's account for specific actions. E
 
 ## Register the API and client
 
-1. Apply [migrations 0006 through 0009](OPERATIONS.md#delegated-access-migration) before upgrading both Workers. Keep the existing website registration, issuer, keys and callbacks. The website must use public subjects, as created by the dashboard.
+1. Apply [migrations 0006 through 0010](OPERATIONS.md#delegated-access-migration) before upgrading both Workers. Keep the existing website registration, issuer, keys and callbacks. The website must use public subjects, as created by the dashboard.
 2. Add the following property under `vars` in your private Worker configuration. Substitute the actual website client ID from **Applications**. Leave the property unset to keep delegation disabled. The demo always disables it.
 
 ```json

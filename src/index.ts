@@ -77,7 +77,7 @@ async function route(request:Request,env:Env) {
     return new Response('Service unavailable',{status:503})
   if(path==='/health'){
     await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts LIMIT 1').first()
-    if(apis.length) await env.DB.prepare('SELECT refresh_hash FROM delegated_grants,delegated_decisions LIMIT 1').first()
+    if(apis.length) await env.DB.prepare('SELECT refresh_hash,demo_proof FROM delegated_grants,delegated_decisions LIMIT 1').first()
     if(demoAccountsEnabled(env)) await env.DB.prepare('SELECT generation,expiresAt,label FROM reviewer_accounts LIMIT 1').first()
     return Response.json({ok:true})
   }

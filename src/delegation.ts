@@ -1,5 +1,5 @@
 import type {Auth,Settings} from './auth.ts'
-import {isDemoSubject,newGrantId,validDemoGrant,admitDemo,type DemoAccount} from './demo-policy.ts'
+import {isDemoSubject,newGrant,validDemoGrant,admitDemo,type DemoAccount} from './demo-policy.ts'
 import {admit} from './admission.ts'
 import {isBlocked} from './accounts.ts'
 import {branding} from './branding.ts'
@@ -143,14 +143,15 @@ export async function decide(env:Env,connection:Connection,user:User,session:str
   // Refuse stale approvals if rotation or withdrawal won the race with the provider.
   const generationGuard=demo?`AND EXISTS(SELECT 1 FROM reviewer_accounts WHERE subject=? AND generation=?
     AND disabled=0 AND (expiresAt IS NULL OR expiresAt>unixepoch()))`:''
-  const saved=await db.prepare(`INSERT INTO delegated_grants(id,link_id,website,subject,session_id,scope,code_hash,expires,family,max_expires)
-    SELECT ?,?,?,?,?,?,?,unixepoch()+600,?,unixepoch()+? WHERE EXISTS(
+  const grant=await newGrant(env,demo)
+  const saved=await db.prepare(`INSERT INTO delegated_grants(id,demo_proof,link_id,website,subject,session_id,scope,code_hash,expires,family,max_expires)
+    SELECT ?,?,?,?,?,?,?,?,unixepoch()+600,?,unixepoch()+? WHERE EXISTS(
       SELECT 1 FROM session WHERE id=? AND userId=? AND unixepoch(expiresAt)>unixepoch())
     AND NOT EXISTS(SELECT 1 FROM blocked_accounts WHERE subject=?) ${generationGuard}
-    ON CONFLICT(link_id,subject) DO UPDATE SET id=excluded.id,website=excluded.website,
+    ON CONFLICT(link_id,subject) DO UPDATE SET id=excluded.id,demo_proof=excluded.demo_proof,website=excluded.website,
       session_id=excluded.session_id,scope=excluded.scope,code_hash=excluded.code_hash,token_hash=NULL,expires=excluded.expires,
       family=excluded.family,max_expires=excluded.max_expires,refresh_hash=NULL,refreshing=0,access_expires=NULL`)
-    .bind(await newGrantId(env,demo),link,api.websiteClientId,user.id,session,scope,await digest(code),family,maxLifetime,session,user.id,user.id,
+    .bind(grant.id,grant.demo_proof,link,api.websiteClientId,user.id,session,scope,await digest(code),family,maxLifetime,session,user.id,user.id,
       ...(demo?[user.id,demo.generation]:[])).run()
   return saved.meta.changes ? response : invalid('invalid_grant')
 }
@@ -158,6 +159,7 @@ export async function decide(env:Env,connection:Connection,user:User,session:str
 export interface Exchange {
   form:URLSearchParams
   grant?:string
+  pendingProof?:string
   previous?:string
   offline?:boolean
 }
@@ -170,11 +172,11 @@ export async function validateExchange(env:Settings,db:D1Database,exchange:Excha
   const params=new URLSearchParams({client_id:client,resource,scope,redirect_uri:p.get('redirect_uri')??''})
   const link=await delegation({...env,DB:db},params)
   if(!link || !await admitted({...env,DB:db},link,user)) return false
-  const grant=await db.prepare(`SELECT id FROM delegated_grants WHERE code_hash=? AND link_id=? AND subject=?
+  const grant=await db.prepare(`SELECT id,demo_proof FROM delegated_grants WHERE code_hash=? AND link_id=? AND subject=?
     AND session_id=? AND scope=? AND website=? AND expires>unixepoch()`)
-    .bind(await digest(p.get('code')!),link.link,user.id,session,scope,link.api.websiteClientId).first<string>('id')
-  if(!grant || !await validDemoGrant(env,db,user.id,grant,destination(link))) return false
-  exchange.grant=grant
+    .bind(await digest(p.get('code')!),link.link,user.id,session,scope,link.api.websiteClientId).first<{id:string,demo_proof:string|null}>()
+  if(!grant || !await validDemoGrant(env,db,user.id,grant,destination(link),exchange)) return false
+  exchange.grant=grant.id
   exchange.offline=scope.split(' ').includes('offline_access')
   return true
 }
@@ -190,7 +192,7 @@ export async function validateRefresh(env:Settings,db:D1Database,exchange:Exchan
   const p=exchange.form, token=p.get('refresh_token')
   if(!token || repeated(p) || p.get('grant_type')!=='refresh_token' || !scopes.includes('offline_access')) return false
   const hash=await providerHash(token)
-  const grant=await db.prepare(`SELECT g.id,g.scope,g.website,l.clientId,l.resourceId,c.redirectUris
+  const grant=await db.prepare(`SELECT g.id,g.demo_proof,g.scope,g.website,l.clientId,l.resourceId,c.redirectUris
     FROM oauthRefreshToken t JOIN delegated_grants g ON g.family=t.authorizationCodeId AND g.subject=t.userId
     JOIN oauthClientResource l ON l.id=g.link_id AND l.clientId=t.clientId
     JOIN oauthClient c ON c.clientId=l.clientId
@@ -198,13 +200,13 @@ export async function validateRefresh(env:Settings,db:D1Database,exchange:Exchan
     WHERE t.token=? AND g.subject=? AND g.expires>unixepoch() AND g.max_expires>=unixepoch()+?
       AND json_array_length(t.resources)=1 AND json_extract(t.resources,'$[0]')=l.resourceId
       AND ${allowed}`).bind(hash,user.id,tokenLifetime)
-    .first<{id:string,scope:string,website:string,clientId:string,resourceId:string,redirectUris:string}>()
+    .first<{id:string,demo_proof:string|null,scope:string,website:string,clientId:string,resourceId:string,redirectUris:string}>()
   if(!grant || (p.has('resource') && p.get('resource')!==grant.resourceId) ||
     [...scopes].sort().join(' ')!==grant.scope.split(' ').sort().join(' ')) return false
   const link=await delegation({...env,DB:db},new URLSearchParams({client_id:grant.clientId,resource:grant.resourceId,
     scope:grant.scope,redirect_uri:JSON.parse(grant.redirectUris)[0]}))
   if(!link || link.api.websiteClientId!==grant.website ||
-    !await validDemoGrant(env,db,user.id,grant.id,destination(link))) return false
+    !await validDemoGrant(env,db,user.id,grant,destination(link),exchange)) return false
 
   // Serialize even requests that both passed the provider's initial lookup.
   // A second use of the same authenticated credential ends just this family.
@@ -235,7 +237,7 @@ export async function finishExchange(db:D1Database,exchange:Exchange,result:Resp
   // Commit both credentials together only if the grant and the provider's
   // replacement row still exist. Revocation during signing must win.
   const saved=await db.prepare(`UPDATE delegated_grants SET code_hash=NULL,token_hash=?1,access_expires=?2,
-    refresh_hash=?3,refreshing=0,session_id=CASE WHEN ?3 IS NULL THEN session_id ELSE NULL END,
+    demo_proof=coalesce(demo_proof,?7),refresh_hash=?3,refreshing=0,session_id=CASE WHEN ?3 IS NULL THEN session_id ELSE NULL END,
     expires=CASE WHEN ?3 IS NULL THEN ?2 ELSE min(max_expires,?4) END
     WHERE id=?5 AND expires>unixepoch() AND max_expires>=?2
     AND ((?6 IS NULL AND code_hash IS NOT NULL) OR (refresh_hash=?6 AND refreshing=1))
@@ -243,7 +245,7 @@ export async function finishExchange(db:D1Database,exchange:Exchange,result:Resp
       AND t.authorizationCodeId=delegated_grants.family AND t.revoked IS NULL))
     AND NOT EXISTS(SELECT 1 FROM blocked_accounts WHERE subject=delegated_grants.subject)`)
     .bind(await digest(token.access_token),token.expires_at,refresh,token.expires_at-tokenLifetime+idleLifetime,
-      exchange.grant,exchange.previous??null).run()
+      exchange.grant,exchange.previous??null,exchange.pendingProof??null).run()
   return saved.meta.changes ? result : fail()
 }
 
@@ -251,7 +253,7 @@ export async function finishExchange(db:D1Database,exchange:Exchange,result:Resp
 export async function active(env:Env,token:string,resource:string,refresh=false){
   const api=registeredAPIs(env).find(a=>a.resource===resource)
   if(!api || !token) return false
-  const row=await env.DB.prepare(`SELECT g.id,g.subject,g.scope,c.scopes,c.redirectUris,l.clientId FROM delegated_grants g
+  const row=await env.DB.prepare(`SELECT g.id,g.demo_proof,g.subject,g.scope,c.scopes,c.redirectUris,l.clientId FROM delegated_grants g
     LEFT JOIN session s ON s.id=g.session_id AND s.userId=g.subject AND unixepoch(s.expiresAt)>unixepoch()
     JOIN oauthClientResource l ON l.id=g.link_id
     JOIN oauthClient c ON c.clientId=l.clientId
@@ -264,11 +266,11 @@ export async function active(env:Env,token:string,resource:string,refresh=false)
       AND NOT coalesce(c.disabled,0) AND NOT coalesce(w.disabled,0) AND NOT coalesce(r.disabled,0)
       AND ${allowed}`)
     .bind(await (refresh?providerHash(token):digest(token)),api.websiteClientId,resource).first<{
-      id:string,subject:string,scope:string,scopes:string,redirectUris:string,clientId:string
+      id:string,demo_proof:string|null,subject:string,scope:string,scopes:string,redirectUris:string,clientId:string
     }>()
   if(!row || !validScope(api,row.scope) || !row.scope.split(' ').every(s=>JSON.parse(row.scopes).includes(s))) return false
   if(!isDemoSubject(row.subject)) return 'user'
-  return await validDemoGrant(env,env.DB,row.subject,row.id,{client:row.clientId,resource,website:api.websiteClientId,
+  return await validDemoGrant(env,env.DB,row.subject,row,{client:row.clientId,resource,website:api.websiteClientId,
     redirect:JSON.parse(row.redirectUris)[0],scope:row.scope})?'reviewer':false
 }
 
