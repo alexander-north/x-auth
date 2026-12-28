@@ -1,36 +1,48 @@
-# Sample reviewers for delegated APIs
+# Managed demo accounts
 
-A reviewer signs in with a dedicated login and password and approves the exact permissions shown. Each account belongs to one OAuth client, API, website and callback. You can provision several reviewers for the same client or for independent clients. Each gets a stable subject and separate private data. The option is disabled by default and unavailable in demo mode.
+A demo account lets someone try one delegated API with sample data. It can serve a directory review, a guided demonstration or QA. The description is for the operator. It never grants permissions.
 
-## Before enabling reviewers
+A demo login cannot start a website session, link a provider, enroll a passkey or open account management. Personal accounts continue to use Google and passkeys. XAuth's separate public example deployment (`DEMO_MODE`) disables delegation altogether.
 
-1. Apply the [delegation and reviewer migrations](OPERATIONS.md#delegated-access-migration) through `0008_reviewers.sql`. Keep existing website and private test registrations intact. Use [delegated registration](DELEGATION.md) to create a directory client with one exact HTTPS callback and the token method confirmed by the host. Require S256 PKCE. The website must allow public admission or have an explicit grant for the subject. Reviewer login cannot claim an invitation or file an access request.
-2. Keep the `INTERACTIVE` rate limiter. The reviewer form and management actions require it. Budget for password verification in the Worker and monitor throttling.
-3. Verify that the API enforces the contract below. Check regular users on both clients before offering sample access.
-4. For a new installation set the private Worker binding `REVIEWER_ACCESS` to the literal string `managed`. Leave it unset to disable all sample access. Existing installations should follow the upgrade steps below.
+## Enable the feature
 
-## Operator controls
+1. Apply the [database migrations](OPERATIONS.md#delegated-access-migration) through `0009_demo_accounts.sql` before updating the issuer. Register a [dedicated OAuth client](DELEGATION.md) with one exact HTTPS callback, S256 PKCE and the minimum scopes. Preserve the website registration.
+2. Check the receiving API against the contract below with disposable accounts. Test a personal account as well. Leave the feature off for any API that cannot isolate demo data.
+3. Keep the `INTERACTIVE` rate limiter. Login and management require it. Budget for password verification in the Worker and monitor throttling.
+4. For a new installation, set the private Worker binding `REVIEWER_ACCESS` to the literal string `managed`. Leave it unset to disable all demo access. Disable individual accounts before removing the binding if access must stay revoked when the feature returns. For an existing JSON secret, follow the upgrade steps below.
 
-Sign in as the verified operator within the last 15 minutes. Go to **Admin → Sample reviewers**. Use a unique password manager entry per reviewer. The dashboard accepts 24–128 printable ASCII characters without spaces. Generate at least 128 bits of randomness. Passwords are never returned by the dashboard. The private database stores a salted Better Auth verifier.
+## Manage accounts
 
-- **Add a reviewer**. Check the client ID, resource and callback. Enter a unique login (3–80 ASCII letters, digits, periods, underscores or hyphens), password and the minimum permitted API scopes. Enable renewal only if needed. The client must support refresh and the reviewer must explicitly approve `offline_access`. The user record is created on first successful authentication.
-- **Rotate password and end access**. Replace the password and revoke that reviewer's grants, pending codes and sessions. Their subject and private drafts remain the same. Another reviewer can remain connected.
-- **Disable reviewer and revoke access**. Remove the verifier and end the reviewer's access. The login and subject remain reserved. Set a new password to enable the account again. An operator block on the subject takes precedence over these controls.
+Sign in as the verified operator within the last 15 minutes. Open **Admin → Demo accounts**.
 
-The client and destination cannot be edited in place. Create a distinct account for a different destination. Treat review accounts and verifiers as private configuration. They are excluded from the scheduled recovery inventory. Keep access details in a password manager and plan for reprovisioning after database loss.
+- **Create demo account**. Check the client, API, callback and scopes. Enter an optional description and a unique, case-sensitive username of 3–80 ASCII letters, digits, periods, underscores or hyphens. Generate a unique password with at least 128 bits of randomness in a password manager. Save it before submitting. The dashboard accepts 24–128 printable ASCII characters without spaces. It never returns the password or the salted Better Auth verifier.
+- **Choose a deadline**. Access stops at 00:00 UTC at the start of the selected date. Leave the date blank for ongoing access, including recurring reviews. Change the deadline when rotating the password. The issuer checks expiry at sign-in, exchange, renewal and online status. Offline JWT checks alone cannot enforce this cutoff.
+- **Approve API access**. Public applications need no extra step. Private, invite and request applications require a separate grant for the exact subject and linked website. A demo login cannot claim an invitation or file an access request. Withdrawing the grant ends the connection. A public application still admits the subject under its public policy.
+- **Disconnect and keep password**. End this account's sessions, pending codes and connection. Someone with the password can sign in again. Use rotation or disabling if the credential was disclosed.
+- **Rotate password and end access**. Replace the password and end this account's grants, pending codes and sessions. The subject, its data and other accounts' connections stay intact.
+- **Disable and revoke access**. Clear the verifier and end access. The username and subject remain reserved. Re-enabling requires a new password. Separate operator blocks and admission rules still apply.
+
+Use a separate account for each audience. Copy the subject from the dashboard to provision sample data. The destination is fixed at creation. Anyone sharing a login shares its data, and a new approval replaces the previous connection for that login. Keep directory credentials in private review fields, update them after rotation and retain working sample data for re-review.
 
 ## Upgrade an existing single reviewer
 
-1. Keep the original `REVIEWER_ACCESS` JSON secret byte-for-byte unchanged across the database migration and issuer deployment. No password, subject, callback or connection change is necessary. The original account works alongside additional accounts.
-2. To move its controls to the dashboard, choose **Import the configured reviewer and keep its connection**. Import copies the original identity, verifier and permissions, and recognizes only its verified existing grant. It preserves pending codes, the current access and refresh tokens and their original deadlines. Retry after reloading if a simultaneous approval changed the grant. A stale or unverifiable grant must be revoked first.
-3. Once imported, the database record takes precedence even if disabled. Confirm that the original connection still works before replacing the old JSON binding with `managed`. Never put the original secret in source control or restore it on an old Worker after changing the reviewer password. Disable affected accounts and remove the original binding before any downgrade to a release without dashboard support.
+1. Leave the original `REVIEWER_ACCESS` JSON secret byte-for-byte unchanged through migration and issuer rollout. The existing connection continues alongside additional accounts. Avoid a fresh authorization during verification because it would replace that connection.
+2. To move the controls into the dashboard, choose **Import the configured demo account and keep its connection**. Import preserves the subject, verifier and permissions, and recognizes only the exact verified existing grant with its original deadlines. Reload and retry if a simultaneous approval changed it. A stale or unverifiable grant must be revoked first.
+3. The database record takes precedence even when disabled or expired. Confirm the existing connection still works before changing the binding to `managed`. Never restore an older secret or deploy an older issuer that ignores expiry or disabled records. See [rollback precautions](OPERATIONS.md#managed-demo-accounts).
 
 ## API and sign-in contract
 
-Start from the host's **Connect** action. Only a matching, signed, unexpired authorization request offers **Use the sample reviewer account**. The form lists no reviewer logins. A server-only Better Auth plugin uses the adapter to issue a 15-minute session and resumes OAuth consent through the provider's hook pipeline. The browser receives no session cookie. The sample subject cannot use general sign-in, account management or website access.
+Start with **Connect** in the host. Only a matching signed authorization request offers **Use a demo account**. The form lists no usernames. A server-only Better Auth plugin uses the adapter to issue a 15-minute session and resumes consent through the provider's hooks. The browser receives no demo session cookie. Renewal requires client support and explicit approval of `offline_access`.
 
-Keep public search, preview and copying on the normal catalog. On every protected call verify the JWT, issuer, audience, client, scopes, expiry and uncached status of this exact bearer token. Require `active === true`. Require `account_type === "reviewer"` for a verified `sub` matching `^reviewer_[0-9a-f]{32}$` and the pinned directory client. Require `account_type === "user"` for ordinary subjects outside the reserved `reviewer_` namespace. Reject missing, unknown or conflicting markers.
+For compatibility, the route remains `/review`, the binding remains `REVIEWER_ACCESS`, and demo subjects and status values retain the original reviewer names. Never rewrite a subject to change its display label.
 
-Use the normal verified issuer and subject owner key for every private read and write, including lookups by ID. Seed only fictional drafts. Enforce normal quotas and keep writes private. Anyone sharing a login shares its drafts. A new approval replaces the previous connection for that subject and client. Other accounts retain their connections.
+For each protected request verify the JWT, issuer, audience, client, scopes, lifetime and uncached [online status](DELEGATION.md#validate-every-api-request) of the exact bearer token. Require `active === true` and the following agreement.
 
-Use only the directory's private review fields for credentials. Keep sample data available for re-review. Update the private review details after rotation. Before submitting, test public content, cross-account denials, consent, refresh and revocation through the real host. Use `npm test` and the bundled Worker smoke test with disposable identities for local verification.
+| Verified subject | Required account type | Permitted client |
+| --- | --- | --- |
+| Matches `^reviewer_[0-9a-f]{32}$` | `reviewer` | Explicitly approved demo client for this API |
+| Valid personal subject outside the entire `reviewer_` namespace | `user` | Registered personal client for this API |
+
+Reject missing, malformed or conflicting values. Website clients must reject the entire reserved prefix before mapping an identity and on every local session read. Never infer access from an email address, submitted username or client ID alone.
+
+Each application owns its sample workspace. Use the exact verified issuer and subject together for every private read and write, including lookups by ID. Seed fictional data, enforce quotas, keep writes isolated and prevent real-world effects. Test cross-account denial, scope changes, expiry, renewal and revocation with disposable identities before enabling a host.

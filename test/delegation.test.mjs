@@ -611,7 +611,7 @@ async function reviewFixture(t){
   const approve=async(overrides={},browser={},credentials={})=>{
     const {flow,html,form,submit,page}=await begin(overrides,browser)
     assert.equal(page.status,200)
-    assert.match(html,/Use the sample reviewer account/)
+    assert.match(html,/Use a demo account/)
     assert.match(form,/Sign in and allow access/)
     assert.ok(form.includes(permissions[read]))
     const reply=await submit(credentials)
@@ -671,7 +671,7 @@ test('reviewer access is opt-in and pinned to one signed directory flow',async t
   const {settings,policy,client,begin,set,send,user,issue,check}=await reviewFixture(t)
   const flow=await begin()
   const privateFlow=await begin({client_id:client.client_id})
-  assert.doesNotMatch(privateFlow.html,/Use the sample reviewer account/)
+  assert.doesNotMatch(privateFlow.html,/Use a demo account/)
   assert.equal(privateFlow.page.status,403)
   assert.equal((await send('/review')).status,403)
   assert.equal((await send('/review?client_id='+policy.clientId)).status,403)
@@ -684,7 +684,7 @@ test('reviewer access is opt-in and pinned to one signed directory flow',async t
   assert.equal((await send(flow.url)).status,403)
   delete settings.REVIEWER_ACCESS
   assert.equal((await send(flow.url)).status,403)
-  assert.doesNotMatch(await (await send(flow.flow.location)).text(),/Use the sample reviewer account/)
+  assert.doesNotMatch(await (await send(flow.flow.location)).text(),/Use a demo account/)
   assert.deepEqual(await check((await issue()).access_token),{active:true,account_type:'user'})
   set({})
   for(const [key,value] of Object.entries({redirect_uri:redirect+'/',state:'changed',scope:both,resource:second,
@@ -911,9 +911,134 @@ test('reviewer operator controls validate the registration and prevent secret ex
   const rendered=await screen()
   assert.ok(rendered.includes('reviewer-disable') && !rendered.includes(other.password))
   assert.ok(!rendered.includes((await db.prepare('SELECT passwordHash FROM reviewer_accounts').first('passwordHash'))))
-  assert.equal((await send(endpoint+'/approveReviewer',{method:'POST',headers})).status,404)
+  assert.equal((await send(endpoint+'/approveDemo',{method:'POST',headers})).status,404)
   delete settings.REVIEWER_ACCESS
   assert.equal((await begin(otherFlow)).page.status,403)
   assert.equal((await admin(form('bad'))).status,400)
   assert.ok(!(await screen()).includes('reviewer-create'))
+})
+
+test('demo provisioning requires a separate restricted grant and never permits website access',async t=>{
+  const {db,site,settings,admin,manage,add,row,check,connect,begin,renew,headers,send}=await managedFixture(t)
+  settings.REVIEWER_ACCESS='managed'
+  const website=site.client_id
+  await setAccessModel(db,website,'private')
+  const login=await add('restricted',{label:'QA <team>'})
+  const {subject}=await row(login.username)
+  const user=await db.prepare('SELECT id,email,emailVerified FROM user WHERE id=?').bind(subject).first()
+  assert.deepEqual(user,{id:subject,email:subject+'@review.invalid',emailVerified:0})
+  const dashboard=await (await send('/admin',{headers})).text()
+  assert.ok(dashboard.includes('QA &lt;team&gt;') && dashboard.includes('Needs approval'))
+  assert.ok(dashboard.includes('reviewer-grant') && dashboard.includes(subject))
+  assert.equal((await begin()).page.status,403)
+  assert.equal((await manage(login,'grant',{website,resource:second})).status,400)
+  assert.equal((await admin({action:'grant',target:subject,client:website})).status,400)
+  assert.equal((await manage(login,'grant',{resource,website:'different'})).status,400)
+  await blockAccount(db,subject)
+  assert.equal((await manage(login,'grant',{resource,website})).status,400)
+  await unblockAccount(db,subject)
+  assert.equal((await manage(login,'grant',{resource,website})).status,303)
+  const {admit}=await import('../src/admission.ts')
+  assert.equal(await admit(db,website,user),false)
+  const token=await connect(login)
+  assert.deepEqual(await check(token.access_token),{active:true,account_type:'reviewer'})
+  assert.equal((await admin({action:'revoke',client:website,target:subject})).status,303)
+  assert.deepEqual(await check(token.access_token),{active:false})
+  assert.equal((await renew(token.refresh_token)).status,400)
+  for(const mode of ['invite','request']){
+    await setAccessModel(db,website,mode)
+    assert.equal((await (await begin()).submit(login)).status,403)
+    assert.equal((await manage(login,'grant',{resource,website})).status,303)
+    assert.ok((await connect(login)).access_token)
+    await revokeAccess(db,website,subject)
+  }
+  assert.equal(await db.prepare('SELECT count(*) n FROM app_access_requests WHERE subject=?').bind(subject).first('n'),0)
+  await assert.rejects(db.prepare("INSERT INTO account(id,userId,providerId,accountId,createdAt,updatedAt) VALUES('a',?,'google','test',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)").bind(subject).run(),/cannot link providers/)
+  await assert.rejects(db.prepare("INSERT INTO passkey(id,userId,publicKey,credentialID,counter,deviceType,backedUp) VALUES('p',?,'test','test',0,'test',0)").bind(subject).run(),/cannot enroll passkeys/)
+})
+
+test('retired or remapped resources cannot accept demo account grants',async t=>{
+  const {db,site,settings,manage,add,headers,send}=await managedFixture(t)
+  settings.REVIEWER_ACCESS='managed'
+  const website=site.client_id
+  await setAccessModel(db,website,'private')
+  const login=await add('retired')
+  const unavailable=async()=>{
+    const page=await (await send('/admin',{headers})).text()
+    assert.match(page,/retired · [^<]+<em>Unavailable<\/em>/)
+    assert.ok(!page.includes('reviewer-grant'))
+    assert.equal((await manage(login,'grant',{resource,website})).status,400)
+  }
+  await db.prepare('UPDATE oauthResource SET disabled=1 WHERE identifier=?').bind(resource).run()
+  await unavailable()
+  await db.prepare('UPDATE oauthResource SET disabled=0 WHERE identifier=?').bind(resource).run()
+  settings.DELEGATED_APIS[0]={...settings.DELEGATED_APIS[0],websiteClientId:'another-website'}
+  await unavailable()
+  settings.DELEGATED_APIS.shift()
+  await unavailable()
+})
+
+test('demo disconnect ends the current connection and invalidates open forms without changing credentials',async t=>{
+  const {connect,manage,approveReview,check,add,renew,begin,row,db}=await managedFixture(t)
+  const login=await add('temporary')
+  const before=await row(login.username)
+  const token=await connect(login)
+  const open=await begin()
+  assert.equal((await manage(login,'disconnect')).status,303)
+  assert.deepEqual(await check(token.access_token),{active:false})
+  assert.equal((await renew(token.refresh_token)).status,400)
+  assert.equal((await open.submit(login)).status,403)
+  assert.equal((await row(login.username)).passwordHash,before.passwordHash)
+  assert.equal(await db.prepare("SELECT count(*) n FROM audit WHERE event='demo.disconnected' AND subject=?").bind(before.subject).first('n'),1)
+  const pending=await approveReview({}, {},login)
+  assert.equal((await manage(login,'disconnect')).status,303)
+  assert.equal((await pending.redeem()).status,400)
+  assert.ok((await connect(login)).access_token)
+})
+
+test('demo account expiry is enforced without cleanup and rotation cannot revive an old connection',async t=>{
+  const {settings,admin,form,add,begin,connect,row,manage,check,renew,issue}=await managedFixture(t)
+  settings.REVIEWER_ACCESS='managed'
+  for(const fields of [{expires:'2020-01-01'},{expires:'2099-02-29'},{expires:'bad'},{label:'x'.repeat(81)}])
+    assert.equal((await admin(form('invalid',fields))).status,400)
+  const day=new Date(Date.now()+86400000).toISOString().slice(0,10)
+  const login=await add('bounded',{expires:day})
+  const {expiresAt}=await row(login.username)
+  assert.equal(expiresAt,Date.parse(day+'T00:00:00Z')/1000)
+  const token=await connect(login)
+  const normal=await issue()
+  const clock=t.mock.method(Date,'now',()=>expiresAt*1000)
+  try{
+    assert.deepEqual(await check(token.access_token),{active:false})
+    assert.deepEqual(await check(normal.access_token),{active:true,account_type:'user'})
+    assert.equal((await renew(token.refresh_token)).status,400)
+  }finally{clock.mock.restore()}
+  const password=randomBytes(32).toString('hex')
+  assert.equal((await manage(login,'rotate',{reviewPassword:password})).status,303)
+  assert.equal((await row(login.username)).expiresAt,expiresAt)
+  assert.equal((await manage(login,'rotate',{reviewPassword:password,expires:''})).status,303)
+  assert.equal((await row(login.username)).expiresAt,null)
+  assert.deepEqual(await check(token.access_token),{active:false})
+  assert.equal((await (await begin()).submit(login)).status,403)
+  assert.ok((await connect({...login,password})).access_token)
+})
+
+test('isolated live demo mode never offers or honors managed credentials even with production settings present',async t=>{
+  const {settings,add,begin,connect,check,admin,form,headers,send}=await managedFixture(t)
+  settings.REVIEWER_ACCESS='managed'
+  const login=await add('isolated')
+  const token=await connect(login)
+  const pending=await begin()
+  for(const mode of ['setup','public','paused']){
+    settings.DEMO_MODE=mode
+    const response=await send(pending.url)
+    assert.equal(response.status,403)
+    assert.equal((await pending.submit(login)).status,403)
+    assert.equal((await admin(form('new-demo'))).status,400)
+    assert.doesNotMatch(await (await send('/admin',{headers})).text(),/reviewer-create/)
+    assert.equal((await send('/api/auth/oauth2/status',{method:'POST',
+      headers:{authorization:'Bearer '+token.access_token},body:new URLSearchParams({resource})})).status,400)
+  }
+  delete settings.DEMO_MODE
+  assert.deepEqual(await check(token.access_token),{active:true,account_type:'reviewer'})
 })

@@ -67,3 +67,40 @@ test('0007 and 0008 preserve existing one-shot approvals and cannot promote them
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })
+
+test('0009 preserves granted and unused demo identities without adding any permission',async()=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  const apply=file=>db.exec(readFileSync(new URL('../migrations/'+file+'.sql',import.meta.url),'utf8'))
+  try{
+    for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls',
+      '0006_delegation','0007_delegated_refresh','0008_reviewers']) apply(file)
+    const live='reviewer_'+'1'.repeat(32),unused='reviewer_'+'2'.repeat(32)
+    db.exec(`INSERT INTO app_access_models VALUES('web','private');
+      INSERT INTO oauthClient(id,clientId,redirectUris) VALUES('app','app','[]');
+      INSERT INTO oauthResource(id,identifier,name) VALUES('api','https://api.example.org','API');
+      INSERT INTO oauthClientResource(id,clientId,resourceId) VALUES('link','app','https://api.example.org');`)
+    db.prepare(`INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt)
+      VALUES(?,'Existing',?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`).run(live,live+'@review.invalid')
+    db.prepare("INSERT INTO app_subject_grants VALUES('web',?)").run(live)
+    db.prepare(`INSERT INTO delegated_grants(id,link_id,website,subject,scope,token_hash,expires,family,refresh_hash)
+      VALUES('grant','link','web',?,'read offline_access','access',unixepoch()+600,'family','refresh')`).run(live)
+    for(const subject of [live,unused]){
+      db.prepare(`INSERT INTO reviewer_accounts
+        VALUES(?,?,?,'app','web','https://api.example.org','https://example.org/callback','["read"]','generation',?,?)`)
+        .run(subject,subject,subject===live?'fixture':'',subject===live?'grant':null,Number(subject===unused))
+    }
+    const snapshot=()=>['app_subject_grants','delegated_grants','session','account'].map(t=>db.prepare('SELECT * FROM '+t).all())
+    const before=snapshot()
+    apply('0009_demo_accounts')
+    assert.deepEqual(snapshot(),before)
+    assert.equal(db.prepare('SELECT name FROM user WHERE id=?').get(live).name,'Existing')
+    assert.equal(db.prepare('SELECT emailVerified FROM user WHERE id=?').get(unused).emailVerified,0)
+    const rows=db.prepare('SELECT * FROM reviewer_accounts ORDER BY subject').all()
+    assert.equal(rows[0].inheritedGrant,'grant')
+    assert.equal(rows[0].passwordHash,'fixture')
+    assert.equal(rows[0].expiresAt,null)
+    assert.equal(rows[1].disabled,1)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
+})

@@ -174,6 +174,42 @@ test("invalid ID token claims or signature cannot create a session", async (t) =
   }
 });
 
+test("website sessions reject delegated identities and malformed account keys, including sealed cookies", async (t) => {
+  const codec = createCookieCodec(secret, [firstOrigin, issuer, "demo-a"]);
+  for (const [label, claims] of [
+    ["managed demo", { sub: "reviewer_" + "a".repeat(32) }],
+    ["reserved namespace", { sub: "reviewer_unrecognized" }],
+    ["empty", { sub: "" }],
+    ["whitespace", { sub: "   " }],
+    ["missing", { sub: undefined }],
+    ["non-string", { sub: 42 }],
+    ["too long", { sub: "a".repeat(256) }],
+    ["wrong issuer", { iss: issuer + "/" }],
+  ]) {
+    await t.test(label, async () => {
+      let calls = 0;
+      const fixture = createFixture({
+        tokenClaims: claims,
+        authorizeSession: async () => { calls++; return true; },
+      });
+      const { cookie } = await fixture.start();
+      const response = await fixture.finish(cookie);
+      assert.equal(response.status, 400);
+      assert.equal(calls, 0);
+      const cookies = response.headers.getSetCookie();
+      assert.equal(cookies.length, 1);
+      assert.match(cookies[0], new RegExp(`^${transactionCookie}=; .*Max-Age=0;`));
+
+      const sealed = await codec.seal(sessionCookie, {
+        issuer: claims.iss ?? issuer,
+        sub: "sub" in claims ? claims.sub : "member-123",
+        expiresAt: Math.floor(Date.now() / 1000) + 600,
+      });
+      assert.equal(await fixture.session(`${sessionCookie}=${sealed}`), undefined);
+    });
+  }
+});
+
 test("authorizeSession receives the verified identity once before local session issuance", async () => {
   const seen = [];
   const fixture = createFixture({

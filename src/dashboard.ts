@@ -14,7 +14,7 @@ const field=(name:string,value:string)=>`<input type="hidden" name="${name}" val
 const action=(label:string,op:string,id:string,target:string)=>`<form method="post">${field('client',id)}${field('target',target)}
   <button name="action" value="${op}">${label}</button></form>`
 
-export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false,apis:RegisteredAPI[]=[],reviewers?:{legacy?:string}){
+export async function dashboard(request:Request,db:D1Database,operator:string,demo=false,readOnly=false,appName='XAuth',stale=false,apis:RegisteredAPI[]=[],demoAccounts?:{legacy?:string}){
   const query=new URL(request.url).searchParams
   const offset=Math.max(0,Math.min(1000000,parseInt(query.get('offset')||'0',10)||0))
   const [people,apps,links,events,jobs,summary]=await db.batch([
@@ -44,34 +44,60 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
   const users=people.results as unknown as Person[], clients=apps.results as unknown as App[]
   const access=links.results as unknown as Link[]
   const counts=summary.results[0] as Record<string,number>
-  const delegates=apis.length?(await db.prepare(`SELECT c.clientId,c.name,c.scopes,c.redirectUris,l.resourceId FROM oauthClientResource l
+  const delegates=apis.length?(await db.prepare(`SELECT c.clientId,c.name,c.scopes,c.redirectUris,l.resourceId,
+    json_extract(l.metadata,'$.website') website,coalesce(r.disabled,0) retired
+    FROM oauthClientResource l JOIN oauthResource r ON r.identifier=l.resourceId
     JOIN oauthClient c ON c.clientId=l.clientId WHERE NOT coalesce(c.disabled,0) ORDER BY c.name`)
-    .all<{clientId:string,name:string,scopes:string,redirectUris:string,resourceId:string}>()).results:[]
-  const reviewerRows=reviewers && !stale?(await db.prepare(`SELECT r.subject,r.username,r.clientId,r.resource,r.redirectUri,
-    r.scopes,r.generation,r.disabled,c.name FROM reviewer_accounts r JOIN oauthClient c ON c.clientId=r.clientId
-    ORDER BY c.name,r.username`).all<{subject:string,username:string,clientId:string,resource:string,redirectUri:string,
-      scopes:string,generation:string,disabled:number,name:string}>()).results:[]
-  const passwordField='<label>New password <input type="password" name="reviewPassword" autocomplete="new-password" required minlength="24" maxlength="128" pattern="[!-~]{24,128}"></label>'
-  const reviewerPanel=reviewers && !stale?`<h2 id="reviewers">Sample reviewers</h2>
-    <section><p>Use a unique password from your password manager (24–128 printable ASCII characters without spaces). Save it before submitting. Each login has one client and its own private data.</p>
-    ${reviewers.legacy && !reviewerRows.some(r=>r.subject===reviewers.legacy)?
-      '<form method="post"><button name="action" value="reviewer-import">Import the configured reviewer and keep its connection</button></form>':''}
-    ${reviewerRows.map(r=>`<details class="item"><summary>${escape(r.username)} · ${escape(r.name)}${r.disabled?' · Disabled':''}</summary>
-      <p><code>${escape(r.clientId)}</code><br>${escape(r.resource)}<br>${escape(r.redirectUri)}<br>${escape(JSON.parse(r.scopes).join(' '))}</p>
-      <form method="post">${field('target',r.subject)}${field('generation',r.generation)}${passwordField}
-        <button name="action" value="reviewer-rotate">${r.disabled?'Set password and enable':'Rotate password and end access'}</button></form>
-      ${r.disabled?'':`<form method="post">${field('target',r.subject)}${field('generation',r.generation)}
-        <button name="action" value="reviewer-disable">Disable reviewer and revoke access</button></form>`}
-    </details>`).join('')}
-    <details class="item"><summary>Add a reviewer</summary>
-    <p>Choose a directory client. Check the exact callback and requested permissions. The API must enforce sample ownership and account type.</p>
-    ${delegates.map(c=>`<details class="item"><summary>${escape(c.name)} · <code>${escape(c.clientId)}</code></summary>
+    .all<{clientId:string,name:string,scopes:string,redirectUris:string,resourceId:string,website:string,retired:number}>()).results:[]
+  // Keep the disable control available even for links that cannot accept new accounts.
+  const demoClients=delegates.filter(c=>!c.retired &&
+    apis.some(api=>api.resource===c.resourceId && api.websiteClientId===c.website) &&
+    clients.some(site=>site.client_id===c.website && !site.disabled))
+  const demoRows=demoAccounts && !stale?(await db.prepare(`SELECT r.subject,r.username,r.label,r.clientId,r.websiteClientId,
+    r.resource,r.redirectUri,r.scopes,r.generation,r.disabled,r.expiresAt,c.name,
+    EXISTS(SELECT 1 FROM blocked_accounts WHERE subject=r.subject) blocked,
+    (SELECT max(at) FROM audit WHERE subject=r.subject AND event='delegation.issued') last
+    FROM reviewer_accounts r JOIN oauthClient c ON c.clientId=r.clientId ORDER BY c.name,r.username`)
+    .all<{subject:string,username:string,label:string|null,clientId:string,websiteClientId:string,resource:string,redirectUri:string,
+      scopes:string,generation:string,disabled:number,expiresAt:number|null,name:string,blocked:number,last:number|null}>()).results:[]
+  const credentials=(expiry='')=>`<label>New password <input type="password" name="reviewPassword" autocomplete="new-password" required minlength="24" maxlength="128" pattern="[!-~]{24,128}"></label>
+    <label>Stop at 00:00 UTC on <input type="date" name="expires" value="${expiry}"></label>`
+  const demoPanel=demoAccounts && !stale?`<h2 id="demo-accounts">Demo accounts</h2>
+    <section><p>Each login connects to one API client. Website sign-in stays disabled. Generate a unique password in your password manager (24–128 printable ASCII characters without spaces). Save it before submitting. Leave the date blank for ongoing access.</p>
+    ${demoAccounts.legacy && !demoRows.some(r=>r.subject===demoAccounts.legacy)?
+      '<form method="post"><button name="action" value="reviewer-import">Import the configured demo account and keep its connection</button></form>':''}
+    ${demoRows.map(r=>{
+      const site=clients.find(c=>c.client_id===r.websiteClientId)
+      const granted=access.some(a=>a.kind==='grant' && a.client_id===r.websiteClientId && a.subject===r.subject)
+      const bound=field('target',r.subject)+field('generation',r.generation)
+      const expiry=r.expiresAt===null?'':new Date(r.expiresAt*1000).toISOString().slice(0,10)
+      const status=r.blocked?'Blocked':r.disabled?'Disabled':r.expiresAt!==null && r.expiresAt<=Date.now()/1000?'Expired':
+        !site || !demoClients.some(c=>c.clientId===r.clientId && c.resourceId===r.resource && c.website===r.websiteClientId)?'Unavailable':
+        site.model!=='public' && !granted?'Needs approval':'Enabled'
+      return `<details class="item"><summary>${escape(r.label||r.username)} · ${escape(r.name)} <em>${status}</em></summary>
+        <p>Username <code>${escape(r.username)}</code><br>Subject <code>${escape(r.subject)}</code><br>
+        Website ${escape(site?.name??r.websiteClientId)} · Client <code>${escape(r.clientId)}</code><br>API ${escape(r.resource)}<br>Callback ${escape(r.redirectUri)}<br>
+        Permissions ${escape(JSON.parse(r.scopes).join(' '))}<br>Expires ${expiry?time(r.expiresAt):'never'} · Last connection in recent activity · ${time(r.last)}</p>
+        ${status==='Needs approval'?`<form method="post">${bound}${field('website',r.websiteClientId)}${field('resource',r.resource)}
+          <button name="action" value="reviewer-grant">Approve API access for ${escape(site!.name)}</button></form>`:''}
+        ${granted?action('Withdraw explicit grant','revoke',r.websiteClientId,r.subject):''}
+        <form method="post">${bound}${credentials(expiry)}
+          <button name="action" value="reviewer-rotate">${r.disabled?'Set password and enable':'Rotate password and end access'}</button></form>
+        ${r.disabled?'':`<form method="post">${bound}
+          <button name="action" value="reviewer-disconnect">Disconnect and keep password</button>
+          <button name="action" value="reviewer-disable">Disable and revoke access</button></form>`}
+      </details>`
+    }).join('')}
+    <details class="item"><summary>Create demo account</summary>
+    <p>Choose an API client. Confirm the callback and limit permissions to those needed. Grant access separately for restricted apps.</p>
+    ${demoClients.map(c=>`<details class="item"><summary>${escape(c.name)} · <code>${escape(c.clientId)}</code></summary>
       <p>${escape(c.resourceId)}<br>${escape(JSON.parse(c.redirectUris)[0])}</p>
       <form method="post">${field('client',c.clientId)}${field('resource',c.resourceId)}${field('redirect',JSON.parse(c.redirectUris)[0])}
-        <label>Login <input name="username" autocomplete="off" required minlength="3" maxlength="80"></label>${passwordField}
+        <label>Description <input name="label" maxlength="80"></label>
+        <label>Username <input name="username" autocomplete="off" required minlength="3" maxlength="80"></label>${credentials()}
         <label>API scopes <input name="scope" required value="${escape(JSON.parse(c.scopes).filter((s:string)=>s!=='offline_access').join(' '))}"></label>
         ${JSON.parse(c.scopes).includes('offline_access')?'<label><input type="checkbox" name="offline" value="1"> Allow renewal with explicit consent</label>':''}
-        <button name="action" value="reviewer-create">Create reviewer</button>
+        <button name="action" value="reviewer-create">Create demo account</button>
       </form></details>`).join('')}
     </details></section>`:''
   const alerts:string[]=[]
@@ -118,7 +144,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
       <td>${escape(e.name)}</td><td>${escape(e.email)||escape(e.ref)}</td></tr>`).join('')
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
   <title>Operations · ${escape(appName)}</title><style>${style}${readOnly||stale?'form,#apps+p+section>details:last-child{display:none}':''}</style>
-  <header><nav><a href="/account">✦ ${escape(appName)}</a><a href="#users">Users</a><a href="#apps">Applications</a><a href="#activity">Activity</a></nav></header>
+  <header><nav><a href="/account">✦ ${escape(appName)}</a><a href="#users">Users</a><a href="#apps">Applications</a>${demoPanel?'<a href="#demo-accounts">Demo accounts</a>':''}<a href="#activity">Activity</a></nav></header>
   <main><h1>Operations</h1>${readOnly?'<p>Live demo · Read-only. Only Workspace and Analytics can request access.</p>':stale?'<p class="warn">Viewing only. Changes are available for 15 minutes after you sign in. <a href="/login">Sign in again</a></p>':''}<section><div class="row">${[[counts.users,'Accounts'],[clients.length,'Apps'],[counts.issues,'Tokens issued · 24h'],[counts.errors,'Server errors · 15m']].map(([value,label])=>`<div class="metric">${value}<small>${label}</small></div>`).join('')}</div>
     <div class="jobs">${jobsView}</div><div class="${alerts.length?'warn':'ok'}">${alerts.join('<br>')||'No active alerts'} · <a href="/admin">Refresh</a></div></section>
   <h2 id="users">Users</h2><p>Public apps accept every signed-in user. Restricted access includes eligible invitations. App roles are managed by each application. Existing app sessions can continue after revocation or blocking. Blocking ends issuer sessions and refuses Google, passkeys and new tokens.</p>
@@ -142,7 +168,7 @@ export async function dashboard(request:Request,db:D1Database,operator:string,de
       <select name="method" aria-label="Client authentication"><option>client_secret_basic</option><option>client_secret_post</option><option>none</option></select>
       <button name="action" value="delegate">Register API client</button>
     </form></details>`).join('')}</section>`:''}
-  ${reviewerPanel}
+  ${demoPanel}
   <h2 id="activity">Recent activity</h2><p>Latest 50 events · ${demo?7:30} days of history. Redirects and responses are separate from completed sign-ins and token issuance.</p>
   <section class="scroll"><table><thead><tr><th>Time</th><th>Event</th><th>Application</th><th>Account or reference</th></tr></thead><tbody>${audit}</tbody></table></section></main></html>`,{headers:{'Content-Type':'text/html; charset=utf-8'}})
 }

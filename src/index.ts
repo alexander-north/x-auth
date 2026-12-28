@@ -1,5 +1,5 @@
-import {review,reviewLink} from './reviewer.ts'
-import {isReviewer,reviewersEnabled} from './reviewer-policy.ts'
+import {demoConsent,demoLink} from './demo-consent.ts'
+import {isDemoSubject,demoAccountsEnabled} from './demo-policy.ts'
 import {branding} from './branding.ts'
 import {security,keyRoutes} from './security.ts'
 import {audit,bounded,refusedHeader,throttle,type Traffic} from './traffic.ts'
@@ -62,7 +62,7 @@ async function route(request:Request,env:Env) {
   if(path==='/ui.js') return env.ASSETS.fetch(request)
   const apis=registeredAPIs(env)
   if(pages.includes(path)){
-    return html(renderPage(path,{brand:env,review:path==='/login'?await reviewLink(env,url.searchParams):undefined,supportEmail:env.SUPPORT_EMAIL,demo:!!env.DEMO_MODE,workspace:env.DEMO_WORKSPACE,delegation:!!apis.length}))
+    return html(renderPage(path,{brand:env,review:path==='/login'?await demoLink(env,url.searchParams):undefined,supportEmail:env.SUPPORT_EMAIL,demo:!!env.DEMO_MODE,workspace:env.DEMO_WORKSPACE,delegation:!!apis.length}))
   }
   const metadata=path==='/.well-known/oauth-authorization-server/api/auth'
   if(!metadata && path!=='/review' && path!=='/account/connections' && path!=='/account/security' && path!=='/health' && path!=='/admin' && path!=='/consent' &&
@@ -78,7 +78,7 @@ async function route(request:Request,env:Env) {
   if(path==='/health'){
     await env.DB.prepare('SELECT 1 FROM operations,blocked_accounts LIMIT 1').first()
     if(apis.length) await env.DB.prepare('SELECT refresh_hash FROM delegated_grants,delegated_decisions LIMIT 1').first()
-    if(reviewersEnabled(env)) await env.DB.prepare('SELECT generation FROM reviewer_accounts LIMIT 1').first()
+    if(demoAccountsEnabled(env)) await env.DB.prepare('SELECT generation,expiresAt,label FROM reviewer_accounts LIMIT 1').first()
     return Response.json({ok:true})
   }
   const oauth='/api/auth/oauth2/'
@@ -95,11 +95,11 @@ async function route(request:Request,env:Env) {
   }
   const oauthMetadata=metadata || path==='/api/auth/.well-known/oauth-authorization-server'
   const discovery=oauthMetadata || path==='/api/auth/.well-known/openid-configuration'
-  if(path==='/review') return review(request,env)
+  if(path==='/review') return demoConsent(request,env)
   const auth=createAuth(env,env.DB,false,{exchange,discovery})
-  // A reviewer session is only usable inside the server-side consent call.
+  // A demo session is only usable inside the server-side consent call.
   const session=request.headers.has('cookie')?await auth.api.getSession({headers:request.headers}):null
-  if(session && isReviewer(session.user.id)) return forbidden()
+  if(session && isDemoSubject(session.user.id)) return forbidden()
   if(path==='/account/connections') return apis.length?connections(request,env,auth):new Response(null,{status:404})
   if(path===oauth+'authorize'){
     if(url.searchParams.has('resource')) return authorizeAPI(request,env,auth)
@@ -187,7 +187,7 @@ async function route(request:Request,env:Env) {
     const client=await auth.api.getOAuthClientPublic({headers:request.headers,query:{client_id:id}})
     const link=query.has('resource')?await delegation(env,query):null
     if(query.has('resource') && !link) return forbidden()
-    const review=link?await reviewLink(env,query):undefined
+    const review=link?await demoLink(env,query):undefined
     const website=link?.api.websiteClientId??id
     if(!await admit(env.DB,website,user)){
       const model=await env.DB.prepare('SELECT model FROM app_access_models WHERE client_id=?').bind(website).first<string>('model')

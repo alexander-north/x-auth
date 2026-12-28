@@ -1,8 +1,8 @@
 import {passkey} from '@better-auth/passkey'
 import {betterAuth} from 'better-auth'
 import {APIError} from 'better-auth/api'
-import {reviewerSignIn,type VerifiedReview} from './reviewer-sign-in.ts'
-import {isReviewer} from './reviewer-policy.ts'
+import {demoSignIn,type VerifiedDemo} from './demo-sign-in.ts'
+import {isDemoSubject} from './demo-policy.ts'
 import {admit} from './admission.ts'
 import {registeredAPIs,validateExchange,validateRefresh,idleLifetime,type Exchange,type RegisteredAPI} from './delegation.ts'
 import {googleConfirmed,isBlocked,reconcileEmail} from './accounts.ts'
@@ -34,7 +34,7 @@ async function identityOnly() {
 }
 
 export function createAuth(env: Settings, database: D1Database, admin = false,
-  {exchange,discovery=false,review}:{exchange?:Exchange,discovery?:boolean,review?:VerifiedReview}={}) {
+  {exchange,discovery=false,review}:{exchange?:Exchange,discovery?:boolean,review?:VerifiedDemo}={}) {
   const apis=registeredAPIs(env)
   const apiScopes=apis.flatMap(api=>Object.keys(api.permissions))
   const {name}=branding(env)
@@ -90,7 +90,7 @@ export function createAuth(env: Settings, database: D1Database, admin = false,
           return false
       }}},
       session:{create:{before:async (session,ctx)=>{
-        if((isReviewer(session.userId) && session.userId!==review?.subject) || await isBlocked(database,session.userId))
+        if((isDemoSubject(session.userId) && session.userId!==review?.subject) || await isBlocked(database,session.userId))
           throw new APIError('FORBIDDEN',{code:'ACCOUNT_BLOCKED',message:'This account is blocked.'})
         if(ctx?.path==='/passkey/verify-authentication' && !await googleConfirmed(database,session.userId))
           throw new APIError('FORBIDDEN',{code:'GOOGLE_SIGN_IN_REQUIRED',message:'Sign in with Google to continue.'})
@@ -114,7 +114,7 @@ export function createAuth(env: Settings, database: D1Database, admin = false,
       // The provider advertises every extra signing algorithm for ID tokens.
       // RS256 is for API access tokens only. Keep it out of discovery responses.
       jwt({disableSettingJwtHeader:true,jwks:discovery?undefined:{keyPairConfigs:[{alg:'RS256'}]}}),
-      provider,reviewerSignIn(provider,review)
+      provider,demoSignIn(provider,review)
     ]
   })
 }

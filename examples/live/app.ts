@@ -26,7 +26,7 @@ function page(env:Env,session:Session|undefined,failed=false){
 <form method="post" action="${authPaths.logout}"><button class="button">Sign out of ${title}</button></form></div>
 <div class="steps"><h2>How you got in</h2><ol><li>XAuth confirmed who you are.</li>
 <li>${title} verified the signed ID token and started its own session.</li>
-<li>${title} checked that your demo account is still active. It does this on every visit.</li></ol></div>`:
+<li>${title} checked that your account is still active. It does this on every visit.</li></ol></div>`:
 `${alert}<p>${title} uses XAuth for sign-in and keeps its own session.</p>
 <div class="actions"><a class="button primary" href="${authPaths.login}">Sign in with XAuth</a><a class="button" href="${env.OTHER_ORIGIN}/">Open ${next}</a></div>
 <div class="steps"><h2>Try single sign-on</h2><ol><li>Sign in to ${title} with Google, or a passkey you added in this demo.</li>
@@ -34,7 +34,7 @@ function page(env:Env,session:Session|undefined,failed=false){
 <li>Sign out of one app. The other stays signed in.</li></ol></div>`
   return new Response(appPage({app:title,brand,home:home+'/',second,signedIn:!!session,body,
     heading:`${session?'You’re signed in':'Sign in'} to ${title}`,
-    footer:`<a href="${home}/account">Manage your demo account</a><a href="${home}/privacy">Privacy</a>`
+    footer:`<a href="${home}/account">Manage your account</a><a href="${home}/privacy">Privacy</a>`
   }),{headers,status:failed?400:200})
 }
 

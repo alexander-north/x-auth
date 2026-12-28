@@ -44,6 +44,8 @@ export default {
 
 `getSession(request)` returns the app's verified local identity or `undefined`. Use `(issuer, sub)` to identify a user. Name and email are optional signed ID-token claims. The encrypted, authenticated, host-only session cookie stores the selected claims and expiration. Access, refresh and ID tokens stay out of the browser session.
 
+The client checks the configured issuer and website subject before calling `authorizeSession` and on every session read. XAuth reserves the case-sensitive `reviewer_` prefix for managed demo accounts that grant delegated API access only. The client rejects the entire prefix, even in previously issued cookies. `isWebsiteSubject(sub)` checks only the subject format and reserved prefix. It cannot authenticate a request or authorize access to app data.
+
 ### Account choice and consent
 
 Normal login reuses the issuer session. Append `?prompt=login` to the login path to request Google account selection or `?prompt=consent` to review app permissions again. Selecting an account updates the central browser session. Other apps keep their local sessions. Account selection alone does not prove recent password entry or permission to link identities. An app must separately verify and authorize any link. Duplicate and unsupported prompts return HTTP 400.

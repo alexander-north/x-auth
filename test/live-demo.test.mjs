@@ -22,7 +22,7 @@ test('visitor consent and account lifetime are strictly demo-local',async t=>{
   const env={DB,ORIGIN,ADMIN_USER_ID:'operator'}
   const run=(sql,...args)=>DB.prepare(sql).bind(...args).run()
   await run('INSERT INTO demo_origin VALUES(?)',ORIGIN)
-  for(const id of ['operator','visitor','inactive','owner']){
+  for(const id of ['operator','visitor','inactive','owner','reviewer_reserved']){
     await run(`INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES(?,?,?,1,datetime('now'),datetime('now'))`,id,id,id+'@example.org')
   }
   await run("INSERT INTO oauthClient(id,clientId,userId,redirectUris) VALUES('a','a','owner','[]')")
@@ -32,12 +32,16 @@ test('visitor consent and account lifetime are strictly demo-local',async t=>{
   await run("INSERT INTO audit(at,event) VALUES(1,'old')")
   await assert.rejects(cleanupDemo({...env,ORIGIN:'https://unrelated.example'},now))
   await assert.rejects(cleanupDemo({...env,ADMIN_USER_ID:'missing'},now))
+  assert.equal(await active(env,'reviewer_reserved',issued),false)
   assert.ok(await active(env,'inactive',issued))
   await cleanupDemo(env,now)
   assert.equal(await active(env,'inactive',issued),false)
   for(const id of ['operator','owner','visitor'])assert.ok(await active(env,id,issued))
   assert.equal(await DB.prepare("SELECT 1 FROM audit WHERE event='old'").first(),null)
   assert.equal(await DB.prepare("SELECT 1 FROM operations WHERE job='backup'").first(),null)
+  await run("INSERT INTO blocked_accounts(subject) VALUES('visitor')")
+  assert.equal(await active(env,'visitor',issued),false)
+  await run("DELETE FROM blocked_accounts WHERE subject='visitor'")
   await resetDemo(DB,'visitor')
   assert.equal(await active(env,'visitor',issued),false)
   assert.equal(await active(env,'visitor',issued+60),true)

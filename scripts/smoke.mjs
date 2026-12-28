@@ -14,9 +14,9 @@ const mf=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:'.wran
   bindings:{ORIGIN,DELEGATED_APIS,REVIEWER_ACCESS:JSON.stringify(policy),BETTER_AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture'}}))
 try {
  const db=await mf.getD1Database('DB')
- for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation','0007_delegated_refresh','0008_reviewers']){
+ for(const file of ['0001_identity','0002_admission','0003_passkeys','0004_operations','0005_account_controls','0006_delegation','0007_delegated_refresh','0008_reviewers','0009_demo_accounts']){
   const sql=readFileSync('migrations/'+file+'.sql','utf8')
-  await db.batch(sql.split(/^000[45678]/.test(file)?/;\r?\n(?=CREATE |ALTER |UPDATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
+  await db.batch(sql.split(/^000[456789]/.test(file)?/;\r?\n(?=CREATE |ALTER |UPDATE |DROP |INSERT |$)/:';').filter(stmt=>stmt.trim()).map(stmt=>db.prepare(stmt)))
  }
  for(const path of ['/health','/login','/api/auth/passkey/generate-authenticate-options','/api/auth/.well-known/openid-configuration','/api/auth/jwks','/api/auth/get-session']){
   const res=await mf.dispatchFetch(ORIGIN+path,{headers:{'X-XAuth':'1'}})

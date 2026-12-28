@@ -2,6 +2,8 @@
 
 This optional example hosts an isolated issuer and two applications. The [project website](https://xauth.xandernorth.com/#demo) also offers a simulation that requires no Google account.
 
+Visitors authenticate with Google or a passkey in this isolated deployment. Managed demo accounts for delegated APIs cannot sign into either website. Leave `DELEGATED_APIS` and `REVIEWER_ACCESS` unset.
+
 ## Deployment boundary
 
 Use an empty D1 database, three new HTTPS hostnames, an independent Google OAuth project and web client, unique rate-limit namespaces and fresh issuer, client and session secrets. Never attach these Workers to a production database or reuse credentials. The demo does not need archive access, Google API access beyond identity, or a public admin setup endpoint.
@@ -19,6 +21,6 @@ Use an empty D1 database, three new HTTPS hostnames, an independent Google OAuth
 
 ## Data lifetime
 
-Issuer and local sessions last up to 30 minutes. Ending all demo sessions clears saved consents and invalidates existing app sessions on their next check. Deleting an account also invalidates its sessions. A credential saved in a visitor’s password manager must be removed there separately.
+Issuer and local sessions last up to 30 minutes. Ending all demo sessions clears saved consents and invalidates existing app sessions on their next check. The apps also reject sessions while an account is blocked or after it is deleted. A credential saved in a visitor’s password manager must be removed there separately.
 
 Cleanup runs every 15 minutes in bounded batches. It removes expired records, audit events older than seven days and ordinary visitor accounts after seven days without sign-in, app token issuance or passkey enrollment. It protects the operator and application owners. There is no monthly archive. Cloudflare D1 recovery history may persist for up to 30 days. The demo permits up to 1,000 accounts and five passkeys per account.
